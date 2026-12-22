@@ -194,7 +194,8 @@ private:
     bool m_promptMarks = false;
     bool m_promptStarted = false;
     PromptClick m_promptClick = PromptClick::None;
-    std::string m_outputTail;
+    char m_outputTail[64]{};
+    size_t m_outputTailLength = 0;
 };
 
 }

@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 #include "base/event_loop.h"
 #include "ui/painter.h"
@@ -16,74 +17,254 @@ using cutefish::base::Rect;
 
 namespace term {
 
+static bool rowIdValid(GhosttyRenderStateRowId id)
+{
+    return id.bits[0] != 0 || id.bits[1] != 0;
+}
+
+static bool rowIdEqual(GhosttyRenderStateRowId a, GhosttyRenderStateRowId b)
+{
+    return a.bits[0] == b.bits[0] && a.bits[1] == b.bits[1];
+}
+
+static bool rgbEqual(GhosttyColorRgb a, GhosttyColorRgb b)
+{
+    return a.r == b.r && a.g == b.g && a.b == b.b;
+}
+
+static bool colorsEqual(const GhosttyRenderStateColors& a, const GhosttyRenderStateColors& b)
+{
+    return rgbEqual(a.background, b.background) && rgbEqual(a.foreground, b.foreground)
+            && a.cursor_has_value == b.cursor_has_value
+            && (!a.cursor_has_value || rgbEqual(a.cursor, b.cursor))
+            && std::memcmp(a.palette, b.palette, sizeof(a.palette)) == 0;
+}
+
 void TerminalView::scheduleUpdate()
 {
+    if (!m_tabVisible) {
+        m_deferredUpdate = true;
+        return;
+    }
+    // While a frame is already in flight on a live window, coalesce further
+    // output bursts into the next frame callback instead of updating on every read.
+    if (m_framePending && window() && window()->frameStatistics().rendered > 0) {
+        m_deferredUpdate = true;
+        requestFrameSync();
+        return;
+    }
     if (m_updatePending)
         return;
     m_updatePending = true;
     std::weak_ptr<bool> alive = m_alive;
     cutefish::base::EventLoop::current()->post([this, alive] {
-        if (alive.lock())
+        if (alive.lock() && m_updatePending)
             updateRenderState();
     });
 }
 
 // Takes what changed in the terminal into the render state and asks for the
 // rows it touched to be drawn again; paint() only reads the render state.
-void TerminalView::updateRenderState()
+void TerminalView::updateRenderState(int scrollOffsetDeltaPx)
 {
     m_updatePending = false;
+    m_deferredUpdate = false;
     Terminal* terminal = this->terminal();
     if (!terminal)
         return;
+
+    m_updatingRenderState = true;
     if (!m_held)
         ghostty_render_state_update(m_state, terminal->handle());
     scrollChanged(true);
+    m_updatingRenderState = false;
+
     if (terminal->tracksMouse() != m_tracksMouse) {
         m_tracksMouse = !m_tracksMouse;
+        m_lastMouseCell = {-1, -1};
         updatePointerShape();
     }
 
     GhosttyRenderStateDirty dirty = GHOSTTY_RENDER_STATE_DIRTY_FALSE;
     ghostty_render_state_get(m_state, GHOSTTY_RENDER_STATE_DATA_DIRTY, &dirty);
-    if (dirty == GHOSTTY_RENDER_STATE_DIRTY_FULL) {
-        requestPaint();
-    } else if (dirty == GHOSTTY_RENDER_STATE_DIRTY_PARTIAL) {
+
+    GhosttyRenderStateColors colors = GHOSTTY_INIT_SIZED(GhosttyRenderStateColors);
+    ghostty_render_state_get(m_state, GHOSTTY_RENDER_STATE_DATA_COLORS, &colors);
+    const bool sameColors = m_hasLastColors && colorsEqual(colors, m_lastColors);
+
+    const size_t rowSlots = size_t(std::max(1, m_lines + 1));
+    m_scratchRows.assign(rowSlots, RowSnapshot{});
+    m_scratchRowDirty.assign(rowSlots, 0);
+    m_scratchRawDirty.assign(rowSlots, 0);
+
+    if (dirty != GHOSTTY_RENDER_STATE_DIRTY_FALSE || !m_layerValid || scrollOffsetDeltaPx != 0) {
         ghostty_render_state_get(m_state, GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR, &m_rows);
         while (ghostty_render_state_row_iterator_next(m_rows)) {
-            bool rowDirty = false;
             int32_t line = 0;
-            ghostty_render_state_row_get(m_rows, GHOSTTY_RENDER_STATE_ROW_DATA_DIRTY, &rowDirty);
-            if (!rowDirty)
-                continue;
             ghostty_render_state_row_get(m_rows, GHOSTTY_RENDER_STATE_ROW_DATA_VIEWPORT_Y, &line);
-            requestPaint(rowRect(line));
+            if (line < 0 || size_t(line) >= rowSlots)
+                continue;
+            bool rowDirty = false;
+            GhosttyRenderStateRowId id{{0, 0}};
+            GhosttyRow rawRow = 0;
+            bool rawDirty = true;
+            ghostty_render_state_row_get(m_rows, GHOSTTY_RENDER_STATE_ROW_DATA_DIRTY, &rowDirty);
+            ghostty_render_state_row_get(m_rows, GHOSTTY_RENDER_STATE_ROW_DATA_ID, &id);
+            if (ghostty_render_state_row_get(m_rows, GHOSTTY_RENDER_STATE_ROW_DATA_RAW, &rawRow) == GHOSTTY_SUCCESS)
+                ghostty_row_get(rawRow, GHOSTTY_ROW_DATA_DIRTY, &rawDirty);
+            GhosttyRenderStateRowSelection selection = GHOSTTY_INIT_SIZED(GhosttyRenderStateRowSelection);
+            const bool hasSelection = ghostty_render_state_row_get(m_rows, GHOSTTY_RENDER_STATE_ROW_DATA_SELECTION,
+                                                                    &selection) == GHOSTTY_SUCCESS;
+            RowSnapshot& snap = m_scratchRows[size_t(line)];
+            snap.id = id;
+            snap.hasSelection = hasSelection;
+            snap.selStart = hasSelection ? selection.start_x : 0;
+            snap.selEnd = hasSelection ? selection.end_x : 0;
+            m_scratchRowDirty[size_t(line)] = rowDirty ? 1 : 0;
+            m_scratchRawDirty[size_t(line)] = rawDirty ? 1 : 0;
         }
     }
 
     GhosttyRenderStateCursor cursor = GHOSTTY_INIT_SIZED(GhosttyRenderStateCursor);
     ghostty_render_state_get(m_state, GHOSTTY_RENDER_STATE_DATA_CURSOR, &cursor);
-    const std::pair<int, int> position = cursor.viewport_has_value
+    const bool cursorVisible = cursor.visible && cursor.viewport_has_value;
+    const std::pair<int, int> position = cursorVisible
             ? std::pair<int, int>{cursor.viewport_x, cursor.viewport_y}
             : std::pair<int, int>{-1, -1};
+
+    bool painted = false;
+    bool fullPaint = false;
+    bool scrolledLayer = false;
+
+    const bool canScrollLayer = m_layerValid && sameColors && m_preedit.empty() && m_linkSegments.empty()
+            && m_lastRows.size() == rowSlots
+            && (dirty == GHOSTTY_RENDER_STATE_DIRTY_FULL || scrollOffsetDeltaPx != 0);
+
+    if (canScrollLayer) {
+        auto rowReusable = [&](int y, int oldY) {
+            if (oldY < 0 || oldY >= int(rowSlots))
+                return false;
+            const RowSnapshot& cur = m_scratchRows[size_t(y)];
+            const RowSnapshot& prev = m_lastRows[size_t(oldY)];
+            return !m_scratchRawDirty[size_t(y)] && rowIdValid(cur.id) && rowIdEqual(cur.id, prev.id)
+                    && cur.sameSelection(prev);
+        };
+
+        int bestShift = 0;
+        int bestMatches = 0;
+        auto evaluateShift = [&](int shift) {
+            if (std::abs(shift) >= m_lines)
+                return;
+            int matches = 0;
+            for (int y = 0; y < m_lines; ++y) {
+                if (rowReusable(y, y - shift))
+                    ++matches;
+            }
+            if (matches > bestMatches) {
+                bestMatches = matches;
+                bestShift = shift;
+            }
+        };
+
+        evaluateShift(0);
+        const int probes[] = {m_lines / 2, m_lines / 4, (3 * m_lines) / 4};
+        for (int probe : probes) {
+            if (probe < 0 || probe >= m_lines)
+                continue;
+            const GhosttyRenderStateRowId id = m_scratchRows[size_t(probe)].id;
+            if (!rowIdValid(id))
+                continue;
+            for (int oldY = 0; oldY < int(rowSlots); ++oldY) {
+                if (rowIdEqual(id, m_lastRows[size_t(oldY)].id)) {
+                    evaluateShift(probe - oldY);
+                    break;
+                }
+            }
+        }
+
+        if (bestMatches >= 2 || (bestShift == 0 && scrollOffsetDeltaPx != 0 && bestMatches > 0)) {
+            const int deltaPx = bestShift * m_font.metrics().height + scrollOffsetDeltaPx;
+            if (deltaPx != 0)
+                scrollPainted(gridClipRect(), 0, double(deltaPx) / m_font.scale());
+            if (bestShift != 0 && !m_blinkingRows.empty()) {
+                std::vector<uint8_t> shifted(m_blinkingRows.size(), 0);
+                for (int y = 0; y < int(m_blinkingRows.size()); ++y) {
+                    const int oldY = y - bestShift;
+                    if (oldY >= 0 && oldY < int(m_blinkingRows.size()))
+                        shifted[size_t(y)] = m_blinkingRows[size_t(oldY)];
+                }
+                m_blinkingRows.swap(shifted);
+            }
+            for (int y = 0; y < int(rowSlots); ++y) {
+                if (!rowReusable(y, y - bestShift))
+                    damage(rowRect(y));
+            }
+            // Old cursor pixels shifted with the layer texture; erase them and draw the new cursor.
+            if (m_lastCursor.second >= 0) {
+                const int shiftedY = m_lastCursor.second + bestShift;
+                if (shiftedY >= 0 && shiftedY < int(rowSlots))
+                    damage(cellRect(m_lastCursor.first, shiftedY));
+            }
+            if (position.second >= 0)
+                damage(cellRect(position.first, position.second));
+            scrolledLayer = true;
+            painted = true;
+        }
+    }
+
+    if (!scrolledLayer) {
+        if (dirty == GHOSTTY_RENDER_STATE_DIRTY_FULL || scrollOffsetDeltaPx != 0) {
+            requestPaint();
+            fullPaint = true;
+            painted = true;
+        } else if (dirty == GHOSTTY_RENDER_STATE_DIRTY_PARTIAL) {
+            for (size_t line = 0; line < rowSlots; ++line) {
+                if (m_scratchRowDirty[line]) {
+                    damage(rowRect(int(line)));
+                    painted = true;
+                }
+            }
+        }
+    }
+
+    if (dirty != GHOSTTY_RENDER_STATE_DIRTY_FALSE || !m_layerValid || scrollOffsetDeltaPx != 0) {
+        m_lastRows.swap(m_scratchRows);
+        m_lastColors = colors;
+        m_hasLastColors = true;
+    }
+
+    const bool cursorChanged = position != m_lastCursor || cursorVisible != m_cursorVisible
+            || cursor.visual_style != m_lastCursorStyle;
+    if (cursorChanged) {
+        if (!fullPaint && !scrolledLayer) {
+            if (m_lastCursor.second >= 0) {
+                damage(cellRect(m_lastCursor.first, m_lastCursor.second));
+                painted = true;
+            }
+            if (position.second >= 0) {
+                damage(cellRect(position.first, position.second));
+                painted = true;
+            }
+        }
+        const bool moved = position != m_lastCursor;
+        m_lastCursor = position;
+        m_cursorVisible = cursorVisible;
+        m_lastCursorStyle = cursor.visual_style;
+        if (moved && hasKeyboard())
+            updateTextInput();
+        restartCursorBlink(false);
+    }
+
     if (cursor.blinking != m_cursorBlinks) {
         m_cursorBlinks = cursor.blinking;
-        if (!m_cursorBlinks) {
-            m_cursorBlinkTimer.stop();
+        if (!m_cursorBlinks)
             m_cursorHidden = false;
-        }
-        restartCursorBlink();
+        updateCursorBlinkTimer();
     }
-    if (position != m_lastCursor) {
-        if (m_lastCursor.second >= 0)
-            requestPaint(rowRect(m_lastCursor.second));
-        if (position.second >= 0)
-            requestPaint(rowRect(position.second));
-        m_lastCursor = position;
-        updateTextInput();
-        restartCursorBlink();
-    }
+
     ghostty_render_state_clean(m_state);
+    if (painted && window() && window()->frameStatistics().rendered > 0)
+        m_framePending = true;
 }
 
 static void fillDevice(ui::Painter& painter, const Rect& rect, ui::Color color)
@@ -103,66 +284,34 @@ static ui::Color styleColor(const GhosttyStyleColor& color, const GhosttyRenderS
     return colorOf(colors.palette[color.value.palette]);
 }
 
-struct PaintFrame
-{
-    ui::Painter& painter;
-    // The glyphs of a row, drawn in runs of one style and colour.
-    struct Glyph
-    {
-        size_t text;
-        int style;
-        ui::Color color;
-        int x;
-        int baseline;
-    };
-    std::vector<std::u32string> texts;
-    std::vector<Glyph> glyphs;
-    // Filled over the glyphs: box drawing, decorations, thin cursors.
-    std::vector<std::pair<Rect, ui::Color>> over;
-
-    void fill(const Rect& rect, ui::Color color)
-    {
-        if (rect.width() > 0 && rect.height() > 0 && color.a > 0)
-            fillDevice(painter, rect, color);
-    }
-    void fillOver(const Rect& rect, ui::Color color)
-    {
-        if (rect.width() > 0 && rect.height() > 0 && color.a > 0)
-            over.emplace_back(rect, color);
-    }
-};
-
 void TerminalView::paint(ui::Painter& painter)
 {
+    m_framePending = false;
+    ensureWindowClients();
     // The window repaints its focus view when the keyboard comes or goes.
     reportFocus();
-    if (hasKeyboard()) {
-        if (m_cursorBlinks && !m_cursorBlinkTimer.isActive())
-            m_cursorBlinkTimer.start();
-    } else if (m_cursorBlinkTimer.isActive()) {
-        m_cursorBlinkTimer.stop();
-        m_cursorHidden = false;
-    }
+    updateCursorBlinkTimer();
+    updateTextBlinkTimer();
     if (painter.scale() != m_font.scale())
         updateGeometry(painter.scale());
 
     if (m_opacity > 0) {
         const double s = painter.scale();
         fillDevice(painter,
-                           Rect(0, 0, int(std::lround(geometry().width * s)), int(std::lround(geometry().height * s))),
-                           m_background.withAlpha(m_opacity));
+                   Rect(0, 0, int(std::lround(geometry().width * s)), int(std::lround(geometry().height * s))),
+                   m_background.withAlpha(m_opacity));
     }
     if (!terminal())
         return;
     // Rows shifted by a touchpad scroll, and the row below the viewport,
     // reach past the grid's margins: the header and the window's edge are
     // not the view's to draw over.
-    const double margin = gridTop() / m_font.scale();
     painter.save();
-    painter.clip({margin, margin, geometry().width - 2 * margin, geometry().height - 2 * margin});
+    painter.clip(gridClipRect());
     paintRows(painter);
     paintPreedit(painter);
     painter.restore();
+    m_layerValid = true;
 }
 
 void TerminalView::paintRows(ui::Painter& painter)
@@ -171,10 +320,30 @@ void TerminalView::paintRows(ui::Painter& painter)
     const double s = m_font.scale();
     const int left = gridLeft();
     const int top = gridTop() - int(std::lround(m_scrollOffset * s));
-    const ui::RectF clip = painter.clipBounds();
-    const int clipTop = int(std::floor(clip.y * s));
-    const int clipBottom = int(std::ceil((clip.y + clip.height) * s));
     const int light = std::max(1, int(std::lround(s)));
+
+    struct DeviceClip
+    {
+        int left;
+        int top;
+        int right;
+        int bottom;
+    };
+    std::vector<DeviceClip> deviceClips;
+    const std::vector<ui::RectF> clipRects = painter.clipRects();
+    if (!clipRects.empty()) {
+        deviceClips.reserve(clipRects.size());
+        for (const ui::RectF& rect : clipRects) {
+            deviceClips.push_back({int(std::floor(rect.x * s)), int(std::floor(rect.y * s)),
+                                   int(std::ceil((rect.x + rect.width) * s)),
+                                   int(std::ceil((rect.y + rect.height) * s))});
+        }
+    } else {
+        const ui::RectF clip = painter.clipBounds();
+        deviceClips.push_back({int(std::floor(clip.x * s)), int(std::floor(clip.y * s)),
+                               int(std::ceil((clip.x + clip.width) * s)),
+                               int(std::ceil((clip.y + clip.height) * s))});
+    }
 
     GhosttyRenderStateColors colors = GHOSTTY_INIT_SIZED(GhosttyRenderStateColors);
     ghostty_render_state_get(m_state, GHOSTTY_RENDER_STATE_DATA_COLORS, &colors);
@@ -186,9 +355,26 @@ void TerminalView::paintRows(ui::Painter& painter)
     const bool showCursor = cursor.visible && cursor.viewport_has_value && m_preedit.empty()
             && (!focused || !m_cursorHidden);
 
-    PaintFrame frame{painter, {}, {}, {}};
-    frame.texts.reserve(size_t(m_columns) * size_t(m_lines + 2));
-    bool blinkingText = false;
+    m_paintCodepoints.clear();
+    m_paintGlyphs.clear();
+    m_paintOver.clear();
+    if (m_blinkingRows.size() < size_t(m_lines + 2))
+        m_blinkingRows.resize(size_t(m_lines + 2), 0);
+
+    auto addOverRect = [this](const Rect& rect, ui::Color color) {
+        if (rect.width() <= 0 || rect.height() <= 0 || color.a == 0)
+            return;
+        if (!m_paintOver.empty()) {
+            auto& [prev, prevColor] = m_paintOver.back();
+            if (prevColor == color && prev.y() == rect.y() && prev.height() == rect.height()
+                && prev.right() == rect.x()) {
+                prev = Rect(prev.x(), prev.y(), prev.width() + rect.width(), prev.height());
+                return;
+            }
+        }
+        m_paintOver.emplace_back(rect, color);
+    };
+
     uint32_t codepoints[16];
 
     ghostty_render_state_get(m_state, GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR, &m_rows);
@@ -196,14 +382,79 @@ void TerminalView::paintRows(ui::Painter& painter)
         int32_t line = 0;
         ghostty_render_state_row_get(m_rows, GHOSTTY_RENDER_STATE_ROW_DATA_VIEWPORT_Y, &line);
         const int rowTop = top + line * cell.height;
-        if (rowTop >= clipBottom || rowTop + cell.height <= clipTop)
+        const int rowBottom = rowTop + cell.height;
+
+        int rowClipLeft = 0;
+        int rowClipRight = 0;
+        bool rowVisible = false;
+        for (const DeviceClip& clip : deviceClips) {
+            if (rowTop >= clip.bottom || rowBottom <= clip.top)
+                continue;
+            if (!rowVisible) {
+                rowClipLeft = clip.left;
+                rowClipRight = clip.right;
+                rowVisible = true;
+            } else {
+                rowClipLeft = std::min(rowClipLeft, clip.left);
+                rowClipRight = std::max(rowClipRight, clip.right);
+            }
+        }
+        if (!rowVisible)
             continue;
+
+        // One-cell horizontal margin preserves wide glyphs and italic overhang at clip edges.
+        const int firstCol = std::max(0, (rowClipLeft - left) / cell.width - 1);
+        const int lastCol = std::min(m_columns - 1, (rowClipRight - left) / cell.width + 1);
+        if (firstCol > lastCol)
+            continue;
+
+        GhosttyRow rawRow = 0;
+        bool rowStyled = true;
+        bool rowHasGrapheme = true;
+        if (ghostty_render_state_row_get(m_rows, GHOSTTY_RENDER_STATE_ROW_DATA_RAW, &rawRow) == GHOSTTY_SUCCESS) {
+            ghostty_row_get(rawRow, GHOSTTY_ROW_DATA_STYLED, &rowStyled);
+            ghostty_row_get(rawRow, GHOSTTY_ROW_DATA_GRAPHEME, &rowHasGrapheme);
+        }
+
         GhosttyRenderStateRowSelection selection = GHOSTTY_INIT_SIZED(GhosttyRenderStateRowSelection);
         const bool hasSelection = ghostty_render_state_row_get(m_rows, GHOSTTY_RENDER_STATE_ROW_DATA_SELECTION,
                                                                 &selection) == GHOSTTY_SUCCESS;
         ghostty_render_state_row_get(m_rows, GHOSTTY_RENDER_STATE_ROW_DATA_CELLS, &m_cells);
 
-        for (int column = 0; ghostty_render_state_row_cells_next(m_cells); ++column) {
+        const bool cursorOnRow = showCursor && line == cursor.viewport_y;
+        const int baseline = rowTop + cell.baseline;
+        bool rowHasBlink = false;
+
+        bool bgRunActive = false;
+        ui::Color bgRunColor;
+        int bgRunX = 0;
+        int bgRunRight = 0;
+        auto flushBg = [&] {
+            if (bgRunActive) {
+                fillDevice(painter, Rect(bgRunX, rowTop, bgRunRight - bgRunX, cell.height), bgRunColor);
+                bgRunActive = false;
+            }
+        };
+        auto fillBg = [&](int x, int width, ui::Color color) {
+            if (width <= 0 || color.a == 0)
+                return;
+            if (bgRunActive && bgRunColor == color && bgRunRight == x) {
+                bgRunRight = x + width;
+                return;
+            }
+            flushBg();
+            bgRunActive = true;
+            bgRunColor = color;
+            bgRunX = x;
+            bgRunRight = x + width;
+        };
+
+        bool hasCell = firstCol > 0
+                ? (ghostty_render_state_row_cells_select(m_cells, uint16_t(firstCol)) == GHOSTTY_SUCCESS)
+                : ghostty_render_state_row_cells_next(m_cells);
+
+        for (int column = firstCol; hasCell && column <= lastCol;
+             ++column, hasCell = ghostty_render_state_row_cells_next(m_cells)) {
             GhosttyCell raw = 0;
             ghostty_render_state_row_cells_get(m_cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_RAW, &raw);
             GhosttyCellWide wide = GHOSTTY_CELL_WIDE_NARROW;
@@ -211,137 +462,222 @@ void TerminalView::paintRows(ui::Painter& painter)
             if (wide == GHOSTTY_CELL_WIDE_SPACER_TAIL || wide == GHOSTTY_CELL_WIDE_SPACER_HEAD)
                 continue;
             const int span = wide == GHOSTTY_CELL_WIDE_WIDE ? 2 : 1;
-            const Rect box(left + column * cell.width, rowTop, cell.width * span, cell.height);
+            const int cellX = left + column * cell.width;
+            const int cellW = cell.width * span;
 
-            GhosttyStyle style;
+            GhosttyCellContentTag contentTag = GHOSTTY_CELL_CONTENT_CODEPOINT;
+            ghostty_cell_get(raw, GHOSTTY_CELL_DATA_CONTENT_TAG, &contentTag);
+
             bool styled = false;
-            ghostty_render_state_row_cells_get(m_cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_HAS_STYLING, &styled);
+            if (rowStyled)
+                ghostty_render_state_row_cells_get(m_cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_HAS_STYLING, &styled);
+
+            const bool selected = hasSelection && column >= selection.start_x && column <= selection.end_x;
+            const bool isCursor = cursorOnRow && column == cursor.viewport_x;
+
+            // Fast path: unstyled, unselected, non-cursor cell (the majority of screen cells).
+            if (!styled && !selected && !isCursor) {
+                if (contentTag == GHOSTTY_CELL_CONTENT_BG_COLOR_PALETTE) {
+                    uint8_t index = 0;
+                    ghostty_cell_get(raw, GHOSTTY_CELL_DATA_COLOR_PALETTE, &index);
+                    const ui::Color bg = colorOf(colors.palette[index]);
+                    if (bg != defaultBackground)
+                        fillBg(cellX, cellW, bg);
+                    continue;
+                }
+                if (contentTag == GHOSTTY_CELL_CONTENT_BG_COLOR_RGB) {
+                    GhosttyColorRgb rgb{};
+                    ghostty_cell_get(raw, GHOSTTY_CELL_DATA_COLOR_RGB, &rgb);
+                    const ui::Color bg = colorOf(rgb);
+                    if (bg != defaultBackground)
+                        fillBg(cellX, cellW, bg);
+                    continue;
+                }
+                if (contentTag == GHOSTTY_CELL_CONTENT_CODEPOINT) {
+                    uint32_t cp = 0;
+                    ghostty_cell_get(raw, GHOSTTY_CELL_DATA_CODEPOINT, &cp);
+                    if (cp == 0 || cp == ' ')
+                        continue;
+                    if (BoxDrawing::covers(char32_t(cp))) {
+                        const BoxDrawing::Shape& shape = m_boxes.shape(char32_t(cp), cellW, cell.height, light);
+                        if (shape.shade > 0)
+                            addOverRect(Rect(cellX, rowTop, cellW, cell.height),
+                                        defaultForeground.withAlpha(defaultForeground.a / 255.0 * shape.shade));
+                        for (const Rect& rect : shape.rects)
+                            addOverRect(Rect(cellX + rect.x(), rowTop + rect.y(), rect.width(), rect.height()),
+                                        defaultForeground);
+                        continue;
+                    }
+                    const size_t offset = m_paintCodepoints.size();
+                    m_paintCodepoints.push_back(char32_t(cp));
+                    m_paintGlyphs.push_back({offset, 1, CellFont::Regular, defaultForeground, cellX, baseline});
+                    continue;
+                }
+            }
+
+            const Rect box(cellX, rowTop, cellW, cell.height);
+            GhosttyStyle style;
             if (styled)
                 ghostty_render_state_row_cells_get(m_cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_STYLE, &style);
             else
                 ghostty_style_default(&style);
 
             ui::Color foreground = defaultForeground;
-            if (style.fg_color.tag == GHOSTTY_STYLE_COLOR_PALETTE && style.fg_color.value.palette < 8
-                && (style.flags & GHOSTTY_STYLE_FLAG_BOLD))
-                foreground = colorOf(colors.palette[style.fg_color.value.palette + 8]);
-            else if (style.fg_color.tag != GHOSTTY_STYLE_COLOR_NONE)
-                foreground = styleColor(style.fg_color, colors);
+            if (styled) {
+                if (style.fg_color.tag == GHOSTTY_STYLE_COLOR_PALETTE && style.fg_color.value.palette < 8
+                    && (style.flags & GHOSTTY_STYLE_FLAG_BOLD))
+                    foreground = colorOf(colors.palette[style.fg_color.value.palette + 8]);
+                else if (style.fg_color.tag != GHOSTTY_STYLE_COLOR_NONE)
+                    foreground = styleColor(style.fg_color, colors);
+            }
 
-            GhosttyColorRgb rgb;
-            bool hasBackground = ghostty_render_state_row_cells_get(m_cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_BG_COLOR,
-                                                                    &rgb) == GHOSTTY_SUCCESS;
-            ui::Color background = hasBackground ? colorOf(rgb) : defaultBackground;
+            bool hasBackground = false;
+            ui::Color background = defaultBackground;
+            if (contentTag == GHOSTTY_CELL_CONTENT_BG_COLOR_PALETTE) {
+                uint8_t index = 0;
+                ghostty_cell_get(raw, GHOSTTY_CELL_DATA_COLOR_PALETTE, &index);
+                background = colorOf(colors.palette[index]);
+                hasBackground = true;
+            } else if (contentTag == GHOSTTY_CELL_CONTENT_BG_COLOR_RGB) {
+                GhosttyColorRgb rgb{};
+                ghostty_cell_get(raw, GHOSTTY_CELL_DATA_COLOR_RGB, &rgb);
+                background = colorOf(rgb);
+                hasBackground = true;
+            } else if (styled && style.bg_color.tag != GHOSTTY_STYLE_COLOR_NONE) {
+                background = styleColor(style.bg_color, colors);
+                hasBackground = true;
+            }
 
-            const bool selected = hasSelection && column >= selection.start_x && column <= selection.end_x;
             if (bool(style.flags & GHOSTTY_STYLE_FLAG_INVERSE) != selected) {
                 std::swap(foreground, background);
                 hasBackground = true;
             }
             // The default background is the window's own, translucent or not.
             if (hasBackground && background != defaultBackground)
-                frame.fill(box, background);
+                fillBg(cellX, cellW, background);
 
             ui::Color textColor = foreground;
-            if (showCursor && line == cursor.viewport_y && column == cursor.viewport_x) {
+            if (isCursor) {
                 const ui::Color color = colors.cursor_has_value ? colorOf(colors.cursor) : foreground;
                 const GhosttyCursorStyle shape = focused ? cursor.visual_style : GHOSTTY_CURSOR_STYLE_BLOCK_HOLLOW;
                 if (shape == GHOSTTY_CURSOR_STYLE_BLOCK) {
-                    frame.fill(box, color);
+                    fillBg(cellX, cellW, color);
                     textColor = background;
                 } else if (shape == GHOSTTY_CURSOR_STYLE_UNDERLINE) {
-                    frame.fillOver(Rect(box.x(), box.bottom() - light, box.width(), light), color);
+                    addOverRect(Rect(box.x(), box.bottom() - light, box.width(), light), color);
                 } else if (shape == GHOSTTY_CURSOR_STYLE_BAR) {
-                    frame.fillOver(Rect(box.x(), box.y(), light, box.height()), color);
+                    addOverRect(Rect(box.x(), box.y(), light, box.height()), color);
                 } else {
-                    frame.fillOver(Rect(box.x(), box.y(), box.width(), light), color);
-                    frame.fillOver(Rect(box.x(), box.bottom() - light, box.width(), light), color);
-                    frame.fillOver(Rect(box.x(), box.y(), light, box.height()), color);
-                    frame.fillOver(Rect(box.right() - light, box.y(), light, box.height()), color);
+                    addOverRect(Rect(box.x(), box.y(), box.width(), light), color);
+                    addOverRect(Rect(box.x(), box.bottom() - light, box.width(), light), color);
+                    addOverRect(Rect(box.x(), box.y(), light, box.height()), color);
+                    addOverRect(Rect(box.right() - light, box.y(), light, box.height()), color);
                 }
             }
 
-            if (style.flags & GHOSTTY_STYLE_FLAG_BLINK) {
-                blinkingText = true;
-                if (m_textHidden)
+            if (styled) {
+                if (style.flags & GHOSTTY_STYLE_FLAG_BLINK) {
+                    rowHasBlink = true;
+                    if (m_textHidden)
+                        continue;
+                }
+                if (style.flags & GHOSTTY_STYLE_FLAG_INVISIBLE)
+                    continue;
+                if (style.flags & GHOSTTY_STYLE_FLAG_FAINT)
+                    textColor = textColor.withAlpha(0.5);
+
+                const int underline = GHOSTTY_STYLE_UNDERLINE(style);
+                if (underline) {
+                    const ui::Color color = style.underline_color.tag != GHOSTTY_STYLE_COLOR_NONE
+                            ? styleColor(style.underline_color, colors)
+                            : textColor;
+                    const int y = baseline + cell.underline;
+                    addOverRect(Rect(box.x(), y, box.width(), cell.lineWidth), color);
+                    // Double, and the curly, dotted and dashed styles, as a second line below.
+                    if (underline >= 2)
+                        addOverRect(Rect(box.x(), y + 2 * cell.lineWidth, box.width(), cell.lineWidth), color);
+                }
+                if (style.flags & GHOSTTY_STYLE_FLAG_STRIKETHROUGH)
+                    addOverRect(Rect(box.x(), baseline - cell.strikeout, box.width(), cell.lineWidth), textColor);
+                if (style.flags & GHOSTTY_STYLE_FLAG_OVERLINE)
+                    addOverRect(Rect(box.x(), rowTop, box.width(), cell.lineWidth), textColor);
+            }
+
+            if (contentTag == GHOSTTY_CELL_CONTENT_BG_COLOR_PALETTE || contentTag == GHOSTTY_CELL_CONTENT_BG_COLOR_RGB)
+                continue;
+
+            size_t length = 0;
+            if (!rowHasGrapheme || contentTag == GHOSTTY_CELL_CONTENT_CODEPOINT) {
+                uint32_t cp = 0;
+                ghostty_cell_get(raw, GHOSTTY_CELL_DATA_CODEPOINT, &cp);
+                if (cp == 0 || cp == ' ')
+                    continue;
+                codepoints[0] = cp;
+                length = 1;
+            } else {
+                GhosttyCodepointBuffer graphemes{codepoints, 16, 0};
+                ghostty_render_state_row_cells_get(m_cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_BUF,
+                                                   &graphemes);
+                length = std::min<size_t>(graphemes.len, 16);
+                if (length == 0 || (length == 1 && codepoints[0] == ' '))
                     continue;
             }
-            if (style.flags & GHOSTTY_STYLE_FLAG_INVISIBLE)
-                continue;
-            if (style.flags & GHOSTTY_STYLE_FLAG_FAINT)
-                textColor = textColor.withAlpha(0.5);
 
-            const int baseline = rowTop + cell.baseline;
-            const int underline = GHOSTTY_STYLE_UNDERLINE(style);
-            if (underline) {
-                const ui::Color color = style.underline_color.tag != GHOSTTY_STYLE_COLOR_NONE
-                        ? styleColor(style.underline_color, colors)
-                        : textColor;
-                const int y = baseline + cell.underline;
-                frame.fillOver(Rect(box.x(), y, box.width(), cell.lineWidth), color);
-                // Double, and the curly, dotted and dashed styles, as a second line below.
-                if (underline >= 2)
-                    frame.fillOver(Rect(box.x(), y + 2 * cell.lineWidth, box.width(), cell.lineWidth), color);
-            }
-            if (style.flags & GHOSTTY_STYLE_FLAG_STRIKETHROUGH)
-                frame.fillOver(Rect(box.x(), baseline - cell.strikeout, box.width(), cell.lineWidth), textColor);
-            if (style.flags & GHOSTTY_STYLE_FLAG_OVERLINE)
-                frame.fillOver(Rect(box.x(), rowTop, box.width(), cell.lineWidth), textColor);
-
-            GhosttyCodepointBuffer graphemes{codepoints, 16, 0};
-            ghostty_render_state_row_cells_get(m_cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_BUF, &graphemes);
-            const size_t length = std::min<size_t>(graphemes.len, 16);
-            if (length == 0 || (length == 1 && codepoints[0] == ' '))
-                continue;
             if (length == 1 && BoxDrawing::covers(char32_t(codepoints[0]))) {
                 const BoxDrawing::Shape& shape = m_boxes.shape(char32_t(codepoints[0]), box.width(), box.height(), light);
                 if (shape.shade > 0)
-                    frame.fillOver(box, textColor.withAlpha(textColor.a / 255.0 * shape.shade));
+                    addOverRect(box, textColor.withAlpha(textColor.a / 255.0 * shape.shade));
                 for (const Rect& rect : shape.rects)
-                    frame.fillOver(Rect(box.x() + rect.x(), box.y() + rect.y(), rect.width(), rect.height()), textColor);
+                    addOverRect(Rect(box.x() + rect.x(), box.y() + rect.y(), rect.width(), rect.height()), textColor);
                 continue;
             }
             int fontStyle = CellFont::Regular;
-            if (style.flags & GHOSTTY_STYLE_FLAG_BOLD)
-                fontStyle |= CellFont::Bold;
-            if (style.flags & GHOSTTY_STYLE_FLAG_ITALIC)
-                fontStyle |= CellFont::Italic;
-            frame.texts.emplace_back(reinterpret_cast<const char32_t*>(codepoints), length);
-            frame.glyphs.push_back({frame.texts.size() - 1, fontStyle, textColor, box.x(), baseline});
+            if (styled) {
+                if (style.flags & GHOSTTY_STYLE_FLAG_BOLD)
+                    fontStyle |= CellFont::Bold;
+                if (style.flags & GHOSTTY_STYLE_FLAG_ITALIC)
+                    fontStyle |= CellFont::Italic;
+            }
+            const size_t offset = m_paintCodepoints.size();
+            for (size_t i = 0; i < length; ++i)
+                m_paintCodepoints.push_back(char32_t(codepoints[i]));
+            m_paintGlyphs.push_back({offset, length, fontStyle, textColor, box.x(), baseline});
+        }
+        flushBg();
+
+        if (line >= 0 && size_t(line) < m_blinkingRows.size()) {
+            if (firstCol == 0 && lastCol >= m_columns - 1)
+                m_blinkingRows[size_t(line)] = rowHasBlink ? 1 : 0;
+            else if (rowHasBlink)
+                m_blinkingRows[size_t(line)] = 1;
         }
     }
 
     // One call for each run of one style, colour and row.
-    std::vector<ui::GlyphCluster> run;
-    for (size_t i = 0; i < frame.glyphs.size();) {
-        const PaintFrame::Glyph& first = frame.glyphs[i];
-        run.clear();
+    for (size_t i = 0; i < m_paintGlyphs.size();) {
+        const PaintGlyph& first = m_paintGlyphs[i];
+        m_paintRun.clear();
         size_t end = i;
-        while (end < frame.glyphs.size() && frame.glyphs[end].style == first.style
-               && frame.glyphs[end].color == first.color && frame.glyphs[end].baseline == first.baseline) {
-            run.push_back({frame.texts[frame.glyphs[end].text], double(frame.glyphs[end].x)});
+        while (end < m_paintGlyphs.size() && m_paintGlyphs[end].style == first.style
+               && m_paintGlyphs[end].color == first.color && m_paintGlyphs[end].baseline == first.baseline) {
+            const PaintGlyph& g = m_paintGlyphs[end];
+            m_paintRun.push_back({std::u32string_view(m_paintCodepoints.data() + g.textOffset, g.textLength),
+                                  double(g.x)});
             ++end;
         }
-        m_font.draw(painter, first.style, first.color, first.baseline, run);
+        m_font.draw(painter, first.style, first.color, first.baseline, m_paintRun);
         i = end;
     }
-    for (const auto& [rect, color] : frame.over)
+    for (const auto& [rect, color] : m_paintOver)
         fillDevice(painter, rect, color);
 
-    for (const Segment& segment : m_linkSegments) {
+    for (const LinkSegment& segment : m_linkSegments) {
         const int y = top + segment.line * cell.height + cell.baseline + cell.underline;
-        frame.fill(Rect(left + segment.column * cell.width, y, segment.length * cell.width, cell.lineWidth), m_linkColor);
+        fillDevice(painter, Rect(left + segment.column * cell.width, y, segment.length * cell.width, cell.lineWidth),
+                   m_linkColor);
     }
 
-    if (blinkingText != m_hasBlinkingText) {
-        m_hasBlinkingText = blinkingText;
-        if (blinkingText && !m_textBlinkTimer.isActive())
-            m_textBlinkTimer.start();
-        if (!blinkingText) {
-            m_textBlinkTimer.stop();
-            m_textHidden = false;
-        }
-    }
+    updateTextBlinkTimer();
 }
 
 std::u32string TerminalView::drawnText(int line) const
@@ -396,8 +732,7 @@ void TerminalView::paintPreedit(ui::Painter& painter)
     for (size_t i = 0; i < texts.size(); ++i)
         run.push_back({texts[i], double(positions[i])});
     m_font.draw(painter, CellFont::Regular, m_foreground, top + cell.baseline, run);
-    fillDevice(painter, Rect(start, top + cell.baseline + cell.underline, x - start, cell.lineWidth),
-                       m_foreground);
+    fillDevice(painter, Rect(start, top + cell.baseline + cell.underline, x - start, cell.lineWidth), m_foreground);
 }
 
 }

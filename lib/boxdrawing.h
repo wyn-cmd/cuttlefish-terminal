@@ -3,9 +3,8 @@
 
 #pragma once
 
+#include <array>
 #include <cstdint>
-#include <map>
-#include <tuple>
 #include <vector>
 
 #include "base/geometry.h"
@@ -18,6 +17,7 @@ namespace term {
 class BoxDrawing
 {
 public:
+    static constexpr size_t kGlyphCount = 0x25a0 - 0x2500;
     static bool covers(char32_t character) { return character >= 0x2500 && character <= 0x259f; }
 
     struct Shape
@@ -32,7 +32,11 @@ public:
     const Shape& shape(char32_t character, int width, int height, int light);
 
 private:
-    std::map<std::tuple<char32_t, int, int, int>, Shape> m_cache;
+    int m_width = 0;
+    int m_height = 0;
+    int m_light = 0;
+    std::array<Shape, kGlyphCount> m_cache;
+    std::array<bool, kGlyphCount> m_cached{};
 };
 
 }

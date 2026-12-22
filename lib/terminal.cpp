@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
 #include <optional>
 
 #include "base/strings.h"
@@ -138,26 +139,51 @@ void Terminal::write(std::string_view output)
 void Terminal::notePromptMarks(std::string_view output)
 {
     static constexpr std::string_view kStart = "\033]133;";
-    static constexpr size_t kTail = 64;
+    static constexpr size_t kTail = sizeof(m_outputTail);
     if (m_promptStarted) {
         m_promptStarted = false;
-        const std::string text = m_outputTail + std::string(output);
-        size_t at = 0;
-        while ((at = text.find(kStart, at)) != std::string::npos) {
-            const size_t begin = at + kStart.size();
-            const size_t end = text.find_first_of("\a\033", begin);
-            if (end == std::string::npos)
-                break;
-            notePromptMark(std::string_view(text).substr(begin, end - begin));
-            at = end;
+        auto scan = [this](std::string_view text) {
+            size_t at = 0;
+            while ((at = text.find(kStart, at)) != std::string_view::npos) {
+                const size_t begin = at + kStart.size();
+                const size_t end = text.find_first_of("\a\033", begin);
+                if (end == std::string_view::npos)
+                    break;
+                notePromptMark(text.substr(begin, end - begin));
+                at = end;
+            }
+        };
+        if (m_outputTailLength > 0) {
+            // Only the boundary across m_outputTail and the start of output needs copying.
+            const size_t head = std::min(output.size(), kTail);
+            char seam[kTail * 2];
+            std::memcpy(seam, m_outputTail, m_outputTailLength);
+            std::memcpy(seam + m_outputTailLength, output.data(), head);
+            const std::string_view seamView(seam, m_outputTailLength + head);
+            size_t at = 0;
+            while ((at = seamView.find(kStart, at)) != std::string_view::npos && at < m_outputTailLength) {
+                const size_t begin = at + kStart.size();
+                const size_t end = seamView.find_first_of("\a\033", begin);
+                if (end == std::string_view::npos)
+                    break;
+                notePromptMark(seamView.substr(begin, end - begin));
+                at = end;
+            }
         }
+        scan(output);
     }
     if (output.size() >= kTail) {
-        m_outputTail.assign(output.substr(output.size() - kTail));
-    } else {
-        m_outputTail.append(output);
-        if (m_outputTail.size() > kTail)
-            m_outputTail.erase(0, m_outputTail.size() - kTail);
+        std::memcpy(m_outputTail, output.data() + output.size() - kTail, kTail);
+        m_outputTailLength = kTail;
+    } else if (!output.empty()) {
+        const size_t total = m_outputTailLength + output.size();
+        if (total > kTail) {
+            const size_t keep = kTail - output.size();
+            std::memmove(m_outputTail, m_outputTail + (m_outputTailLength - keep), keep);
+            m_outputTailLength = keep;
+        }
+        std::memcpy(m_outputTail + m_outputTailLength, output.data(), output.size());
+        m_outputTailLength += output.size();
     }
 }
 

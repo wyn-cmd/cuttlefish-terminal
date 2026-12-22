@@ -282,15 +282,22 @@ static void drawBlock(Mask& mask, BoxDrawing::Shape& shape, const Strokes& s, ch
 
 const BoxDrawing::Shape& BoxDrawing::shape(char32_t character, int width, int height, int light)
 {
-    const auto key = std::make_tuple(character, width, height, light);
-    if (const auto found = m_cache.find(key); found != m_cache.end())
-        return found->second;
-    if (m_cache.size() > 4096)
-        m_cache.clear();
+    width = std::max(1, width);
+    height = std::max(1, height);
+    light = std::max(1, light);
+    if (width != m_width || height != m_height || light != m_light) {
+        m_width = width;
+        m_height = height;
+        m_light = light;
+        m_cached.fill(false);
+    }
+    const size_t slot = size_t(character - 0x2500);
+    if (m_cached[slot])
+        return m_cache[slot];
 
     Shape shape;
-    Mask mask(std::max(1, width), std::max(1, height));
-    const Strokes strokes{std::max(1, width), std::max(1, height), std::max(1, light)};
+    Mask mask(width, height);
+    const Strokes strokes{width, height, light};
     if (character >= 0x2580) {
         drawBlock(mask, shape, strokes, character);
     } else if (const std::string_view arms = kArms[character - 0x2500]; arms != "d") {
@@ -307,7 +314,9 @@ const BoxDrawing::Shape& BoxDrawing::shape(char32_t character, int width, int he
         drawDiagonals(mask, strokes, character != 0x2572, character != 0x2571);
     }
     shape.rects = mask.rects();
-    return m_cache.emplace(key, std::move(shape)).first->second;
+    m_cache[slot] = std::move(shape);
+    m_cached[slot] = true;
+    return m_cache[slot];
 }
 
 }

@@ -159,6 +159,112 @@ TEST_F(WindowTest, CursorBlinksAsTheProgramAsks)
     }
 }
 
+TEST_F(WindowTest, HiddenOrOffscreenCursorDoesNotBlink)
+{
+    Windows windows(m_settings);
+    TerminalWindow::Options options = shell();
+    options.command = {"/bin/sleep", "30"};
+    TerminalWindow* window = windows.create(std::move(options));
+    ui::Window& surface = window->window();
+    TerminalPage* page = window->currentPage();
+    term::TerminalView* terminal = page->terminal();
+    ui::TestInput::setKeyboardFocus(surface, true);
+    surface.grab();
+    base::EventLoop::current()->dispatch();
+    surface.grab();
+    ASSERT_TRUE(terminal->isCursorBlinking());
+
+    // Hiding the cursor (DECTCEM off) stops the blink timer.
+    page->session().terminal().write("\033[?25l");
+    page->session().outputReceived();
+    base::EventLoop::current()->dispatch();
+    surface.grab();
+    EXPECT_FALSE(terminal->isCursorBlinking());
+
+    // Showing it again resumes blinking.
+    page->session().terminal().write("\033[?25h");
+    page->session().outputReceived();
+    base::EventLoop::current()->dispatch();
+    surface.grab();
+    EXPECT_TRUE(terminal->isCursorBlinking());
+
+    // Scrolling into history so the cursor leaves the viewport stops the timer.
+    std::string lines;
+    for (int i = 0; i < 100; ++i)
+        lines += "line " + std::to_string(i) + "\r\n";
+    page->session().terminal().write(lines);
+    page->session().outputReceived();
+    base::EventLoop::current()->dispatch();
+    surface.grab();
+    ASSERT_GT(terminal->scrollbarMaximum(), 20);
+    terminal->setScrollbarValue(0);
+    base::EventLoop::current()->dispatch();
+    surface.grab();
+    EXPECT_FALSE(terminal->isCursorBlinking());
+
+    terminal->setScrollbarValue(terminal->scrollbarMaximum());
+    base::EventLoop::current()->dispatch();
+    surface.grab();
+    EXPECT_TRUE(terminal->isCursorBlinking());
+}
+
+TEST_F(WindowTest, HiddenTabStopsBlinkingAndResumesWhenShown)
+{
+    Windows windows(m_settings);
+    TerminalWindow::Options options = shell();
+    options.command = {"/bin/sleep", "30"};
+    TerminalWindow* window = windows.create(std::move(options));
+    ui::Window& surface = window->window();
+    TerminalPage* first = window->currentPage();
+    ui::TestInput::setKeyboardFocus(surface, true);
+    surface.grab();
+    base::EventLoop::current()->dispatch();
+    surface.grab();
+    ASSERT_TRUE(first->terminal()->isCursorBlinking());
+
+    window->openTab(m_directory.path(), {"/bin/sleep", "30"});
+    base::EventLoop::current()->dispatch();
+    surface.grab();
+    EXPECT_FALSE(first->terminal()->isCursorBlinking());
+    EXPECT_TRUE(window->currentPage()->terminal()->isCursorBlinking());
+
+    window->selectTab(0);
+    base::EventLoop::current()->dispatch();
+    surface.grab();
+    EXPECT_TRUE(first->terminal()->isCursorBlinking());
+}
+
+TEST_F(WindowTest, CursorCellRepaintMatchesFullFrame)
+{
+    Windows windows(m_settings);
+    TerminalWindow::Options options = shell();
+    options.command = {"/bin/sleep", "30"};
+    TerminalWindow* window = windows.create(std::move(options));
+    ui::Window& surface = window->window();
+    TerminalPage* page = window->currentPage();
+    ui::TestInput::setKeyboardFocus(surface, true);
+    page->session().terminal().write("hello world");
+    page->session().outputReceived();
+    base::EventLoop::current()->dispatch();
+    uint64_t now = 16'666'667;
+    ui::TestInput::presentFrame(surface, now);
+
+    // Move the cursor and verify incremental cell repaint matches a full grab.
+    page->session().terminal().write("\033[1;4H");
+    page->session().outputReceived();
+    base::EventLoop::current()->dispatch();
+    const ui::Image presented = ui::TestInput::presentFrame(surface, now += 16'666'667);
+    const ui::Image whole = surface.grab(now);
+    ASSERT_EQ(presented.width(), whole.width());
+    ASSERT_EQ(presented.height(), whole.height());
+    int differing = 0;
+    for (int y = 0; y < whole.height(); ++y) {
+        for (int x = 0; x < whole.width(); ++x)
+            differing += presented.pixel(x, y) != whole.pixel(x, y);
+    }
+    EXPECT_EQ(differing, 0);
+}
+
 // Links are underlined under the pointer only while Control is held.
 TEST_F(WindowTest, LinksShowWithControl)
 {
