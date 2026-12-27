@@ -154,9 +154,15 @@ void TerminalView::paint(ui::Painter& painter)
 
     if (m_opacity > 0) {
         const double s = painter.scale();
-        fillDevice(painter,
-                   Rect(0, 0, int(std::lround(geometry().width * s)), int(std::lround(geometry().height * s))),
-                   m_background.withAlpha(m_opacity));
+        const int viewW = int(std::lround(geometry().width * s));
+        const int viewH = int(std::lround(geometry().height * s));
+        const ui::RectF clip = painter.clipBounds();
+        const int x0 = std::max(0, int(std::floor(clip.x * s)));
+        const int y0 = std::max(0, int(std::floor(clip.y * s)));
+        const int x1 = std::min(viewW, int(std::ceil((clip.x + clip.width) * s)));
+        const int y1 = std::min(viewH, int(std::ceil((clip.y + clip.height) * s)));
+        if (x1 > x0 && y1 > y0)
+            fillDevice(painter, Rect(x0, y0, x1 - x0, y1 - y0), m_background.withAlpha(m_opacity));
     }
     if (!terminal())
         return;
@@ -178,27 +184,19 @@ void TerminalView::paintRows(ui::Painter& painter)
     const int top = gridTop() - int(std::lround(m_scrollOffset * s));
     const int light = std::max(1, int(std::lround(s)));
 
-    struct DeviceClip
-    {
-        int left;
-        int top;
-        int right;
-        int bottom;
-    };
-    std::vector<DeviceClip> deviceClips;
+    m_deviceClips.clear();
     const std::vector<ui::RectF> clipRects = painter.clipRects();
     if (!clipRects.empty()) {
-        deviceClips.reserve(clipRects.size());
         for (const ui::RectF& rect : clipRects) {
-            deviceClips.push_back({int(std::floor(rect.x * s)), int(std::floor(rect.y * s)),
-                                   int(std::ceil((rect.x + rect.width) * s)),
-                                   int(std::ceil((rect.y + rect.height) * s))});
+            m_deviceClips.push_back({int(std::floor(rect.x * s)), int(std::floor(rect.y * s)),
+                                     int(std::ceil((rect.x + rect.width) * s)),
+                                     int(std::ceil((rect.y + rect.height) * s))});
         }
     } else {
         const ui::RectF clip = painter.clipBounds();
-        deviceClips.push_back({int(std::floor(clip.x * s)), int(std::floor(clip.y * s)),
-                               int(std::ceil((clip.x + clip.width) * s)),
-                               int(std::ceil((clip.y + clip.height) * s))});
+        m_deviceClips.push_back({int(std::floor(clip.x * s)), int(std::floor(clip.y * s)),
+                                 int(std::ceil((clip.x + clip.width) * s)),
+                                 int(std::ceil((clip.y + clip.height) * s))});
     }
 
     GhosttyRenderStateColors colors = GHOSTTY_INIT_SIZED(GhosttyRenderStateColors);
@@ -243,7 +241,7 @@ void TerminalView::paintRows(ui::Painter& painter)
         int rowClipLeft = 0;
         int rowClipRight = 0;
         bool rowVisible = false;
-        for (const DeviceClip& clip : deviceClips) {
+        for (const DeviceClip& clip : m_deviceClips) {
             if (rowTop >= clip.bottom || rowBottom <= clip.top)
                 continue;
             if (!rowVisible) {

@@ -68,13 +68,21 @@ Session::Session()
     // The shell may hand the terminal to a program just after the program
     // set its title, so whose title it is gets looked at a moment later.
     m_titleLater.setSingleShot(true);
-    m_titleLater.setInterval(std::chrono::milliseconds(20));
+    m_titleLater.setInterval(std::chrono::milliseconds(150));
     m_titleLater.onTimeout = [this] {
+        if (!m_active) {
+            m_titleDeferred = true;
+            return;
+        }
         m_programTitle = m_terminal.title();
         m_programTitleGroup = foregroundProcessGroup();
         notifyTitle();
     };
     m_terminal.onTitleChanged = [this] {
+        if (!m_active) {
+            m_titleDeferred = true;
+            return;
+        }
         if (!m_titleLater.isActive())
             m_titleLater.start();
     };
@@ -266,8 +274,35 @@ std::string Session::title()
     return slash == std::string::npos ? directory : directory.substr(slash + 1);
 }
 
+void Session::setActive(bool active)
+{
+    if (active == m_active)
+        return;
+    m_active = active;
+    if (!active) {
+        m_foregroundCheck.stop();
+        m_titleLater.stop();
+        return;
+    }
+    if (m_titleDeferred) {
+        m_titleDeferred = false;
+        m_programTitle = m_terminal.title();
+        m_programTitleGroup = foregroundProcessGroup();
+        notifyTitle();
+    }
+    if (m_foregroundDeferred) {
+        m_foregroundDeferred = false;
+        if (foregroundProcessGroup() != m_titledGroup)
+            notifyTitle();
+    }
+}
+
 void Session::checkForegroundLater()
 {
+    if (!m_active) {
+        m_foregroundDeferred = true;
+        return;
+    }
     if (!m_foregroundCheck.isActive())
         m_foregroundCheck.start();
 }

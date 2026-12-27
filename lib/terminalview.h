@@ -250,6 +250,14 @@ private:
         int x;
         int baseline;
     };
+    struct DeviceClip
+    {
+        int left;
+        int top;
+        int right;
+        int bottom;
+    };
+    std::vector<DeviceClip> m_deviceClips;
     std::vector<char32_t> m_paintCodepoints;
     std::vector<PaintGlyph> m_paintGlyphs;
     std::vector<std::pair<cutefish::base::Rect, cutefish::ui::Color>> m_paintOver;

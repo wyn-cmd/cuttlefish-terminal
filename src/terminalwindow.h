@@ -164,6 +164,7 @@ private:
     std::unique_ptr<cutefish::ui::ConfirmDialog> m_updateResult;
     std::unique_ptr<SettingsDialog> m_settingsDialog;
     std::unique_ptr<cutefish::ui::AboutDialog> m_aboutDialog;
+    cutefish::base::Timer m_updateCheckTimer;
     term::update::Release m_pendingRelease;
     term::update::Plan m_pendingPlan;
     std::function<void()> m_pendingAction;

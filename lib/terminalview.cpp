@@ -92,7 +92,7 @@ TerminalView::TerminalView()
     m_cursorBlinkTimer.onTimeout = [this] { blinkCursor(); };
     m_textBlinkTimer.setInterval(kTextBlinkInterval);
     m_textBlinkTimer.onTimeout = [this] {
-        if (!m_tabVisible || !window() || window()->isHidden() || !hasBlinkingText()) {
+        if (!m_tabVisible || !window() || window()->isHidden() || !window()->isActive() || !hasBlinkingText()) {
             m_textBlinkTimer.stop();
             m_textHidden = false;
             return;
@@ -173,6 +173,8 @@ void TerminalView::setTabVisible(bool visible)
     if (visible == m_tabVisible)
         return;
     m_tabVisible = visible;
+    if (m_session)
+        m_session->setActive(visible);
     if (!visible) {
         m_cursorBlinkTimer.stop();
         m_cursorHidden = false;
@@ -581,7 +583,7 @@ bool TerminalView::hasBlinkingText() const
 
 void TerminalView::updateTextBlinkTimer()
 {
-    const bool active = hasBlinkingText() && m_tabVisible && window() && !window()->isHidden();
+    const bool active = hasBlinkingText() && m_tabVisible && window() && !window()->isHidden() && window()->isActive();
     if (active) {
         if (!m_textBlinkTimer.isActive())
             m_textBlinkTimer.start();

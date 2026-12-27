@@ -211,24 +211,35 @@ void Pty::write(std::string_view data)
 
 void Pty::flush()
 {
-    while (!m_pending.empty() && m_master >= 0) {
-        const ssize_t written = ::write(m_master, m_pending.data(), m_pending.size());
+    while (m_pendingOffset < m_pending.size() && m_master >= 0) {
+        const char* data = m_pending.data() + m_pendingOffset;
+        const size_t remaining = m_pending.size() - m_pendingOffset;
+        const ssize_t written = ::write(m_master, data, remaining);
         if (written > 0) {
-            m_pending.erase(0, size_t(written));
+            m_pendingOffset += size_t(written);
             continue;
         }
         if (written < 0 && errno == EINTR)
             continue;
-        if (written < 0 && errno != EAGAIN)
+        if (written < 0 && errno != EAGAIN) {
             m_pending.clear();
+            m_pendingOffset = 0;
+        }
         break;
+    }
+    if (m_pendingOffset >= m_pending.size()) {
+        m_pending.clear();
+        m_pendingOffset = 0;
+    } else if (m_pendingOffset >= 65536 && m_pendingOffset * 2 >= m_pending.size()) {
+        m_pending.erase(0, m_pendingOffset);
+        m_pendingOffset = 0;
     }
     updateWriteWatch();
 }
 
 void Pty::updateWriteWatch()
 {
-    const bool wanted = !m_pending.empty() && m_master >= 0;
+    const bool wanted = m_pendingOffset < m_pending.size() && m_master >= 0;
     if (wanted == m_watchingWrites || !m_masterWatch)
         return;
     m_watchingWrites = wanted;

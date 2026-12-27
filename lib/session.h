@@ -81,6 +81,9 @@ public:
     // Hangs up the program; finished follows.
     void close();
 
+    // Hidden tabs defer foreground/title checks until shown again.
+    void setActive(bool active);
+
     cutefish::base::Signal<> finished;
     cutefish::base::Signal<> titleChanged;
     cutefish::base::Signal<> bell;
@@ -116,6 +119,9 @@ private:
 
     bool m_closing = false;
     bool m_destroying = false;
+    bool m_active = true;
+    bool m_titleDeferred = false;
+    bool m_foregroundDeferred = false;
     cutefish::base::Timer m_foregroundCheck;
     cutefish::base::Timer m_titleLater;
     cutefish::base::Timer m_finishLater;

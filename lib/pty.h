@@ -92,6 +92,7 @@ private:
     int m_columns = 80;
     int m_lines = 24;
     std::string m_pending;
+    size_t m_pendingOffset = 0;
     std::vector<char> m_buffer;
 };
 

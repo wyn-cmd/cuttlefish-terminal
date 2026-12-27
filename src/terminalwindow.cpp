@@ -388,8 +388,17 @@ TerminalWindow::TerminalWindow(Windows& windows, TerminalSettings& settings, Opt
         openTab("$PWD", options.command);
     }
 
-    if (updater::checkDue(m_settings))
-        checkForUpdates(false);
+    // Defer the automatic update check so quick terminal launches do not wake
+    // the network stack immediately.
+    if (updater::checkDue(m_settings)) {
+        m_updateCheckTimer.setSingleShot(true);
+        m_updateCheckTimer.setInterval(std::chrono::minutes(5));
+        m_updateCheckTimer.onTimeout = [this] {
+            if (updater::checkDue(m_settings))
+                checkForUpdates(false);
+        };
+        m_updateCheckTimer.start();
+    }
 }
 
 TerminalWindow::~TerminalWindow()
