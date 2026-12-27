@@ -12,6 +12,7 @@
 
 #include "processhelper.h"
 #include "settingsdialog.h"
+#include "updater.h"
 
 using namespace cutefish::ui;
 using cutefish::i18n::tr;
@@ -41,6 +42,76 @@ void TerminalWindow::showAbout()
         cutefish::base::EventLoop::current()->post([doomed] {});
     };
     m_aboutDialog->show();
+}
+
+void TerminalWindow::checkForUpdates(bool manual)
+{
+    std::weak_ptr<bool> alive = m_alive;
+    updater::checkAsync(m_settings, [this, alive, manual](updater::CheckResult result) {
+        if (alive.expired())
+            return;
+        if (result.status == updater::CheckResult::Available) {
+            showUpdatePrompt(result.release, result.plan);
+            return;
+        }
+        if (!manual)
+            return;
+        if (!m_updateResult) {
+            m_updateResult = std::make_unique<ConfirmDialog>(m_window.get(), std::string());
+            m_updateResult->setCancelVisible(false);
+            m_updateResult->setConfirmText(tr("OK"));
+        }
+        m_updateResult->setTitle(result.status == updater::CheckResult::UpToDate
+                                     ? tr("No updates available")
+                                     : tr("Could not check for updates"));
+        m_updateResult->setText(result.message);
+        m_updateResult->show();
+    });
+}
+
+void TerminalWindow::showUpdatePrompt(const term::update::Release& release, const term::update::Plan& plan)
+{
+    m_pendingRelease = release;
+    m_pendingPlan = plan;
+
+    if (!m_updatePrompt) {
+        m_updatePrompt = std::make_unique<ConfirmDialog>(m_window.get(), std::string());
+        m_updatePrompt->onAccepted = [this] {
+            std::weak_ptr<bool> alive = m_alive;
+            updater::installAsync(m_pendingRelease, m_pendingPlan, [this, alive](updater::InstallResult res) {
+                if (alive.expired() || res.openedPage)
+                    return;
+                if (!m_updateResult) {
+                    m_updateResult = std::make_unique<ConfirmDialog>(m_window.get(), std::string());
+                    m_updateResult->setCancelVisible(false);
+                    m_updateResult->setConfirmText(tr("OK"));
+                }
+                m_updateResult->setTitle(res.ok ? tr("Update ready") : tr("Update failed"));
+                std::string text = res.message;
+                if (!res.command.empty())
+                    text += "\n\n" + res.command;
+                m_updateResult->setText(text);
+                m_updateResult->show();
+            });
+        };
+    }
+
+    m_updatePrompt->setTitle(tr("Cuttlefish Terminal ") + release.version + tr(" is available"));
+    switch (plan.kind) {
+    case term::update::Plan::PackageAuto:
+        m_updatePrompt->setText(tr("Download, verify with SHA-256, and install the package now?"));
+        m_updatePrompt->setConfirmText(tr("Install"));
+        break;
+    case term::update::Plan::Package:
+        m_updatePrompt->setText(tr("Download and verify the package, then show the install command?"));
+        m_updatePrompt->setConfirmText(tr("Download"));
+        break;
+    default:
+        m_updatePrompt->setText(tr("Open the release page in your browser?"));
+        m_updatePrompt->setConfirmText(tr("Open"));
+        break;
+    }
+    m_updatePrompt->show();
 }
 
 // A link in the output can name any scheme, and opening one starts whatever

@@ -21,6 +21,8 @@ TerminalSettings::TerminalSettings(const std::string& path)
         m_colorScheme = "TokyoNight";
     m_opacity = m_settings->doubleValue("opacity", m_opacity);
     m_blur = m_settings->boolValue("blur", m_blur);
+    m_checkUpdates = m_settings->boolValue("checkUpdates", m_checkUpdates);
+    m_lastUpdateCheck = m_settings->intValue("lastUpdateCheck", m_lastUpdateCheck);
 }
 
 TerminalSettings::~TerminalSettings() = default;
@@ -52,6 +54,10 @@ void TerminalSettings::save(const std::string& key)
         m_settings->setValue(key, m_opacity);
     else if (key == "blur")
         m_settings->setValue(key, m_blur);
+    else if (key == "checkUpdates")
+        m_settings->setValue(key, m_checkUpdates);
+    else if (key == "lastUpdateCheck")
+        m_settings->setValue(key, m_lastUpdateCheck);
     m_settings->sync();
     changed();
 }
@@ -134,4 +140,20 @@ void TerminalSettings::setBlur(bool blur)
         return;
     m_blur = blur;
     save("blur");
+}
+
+void TerminalSettings::setCheckUpdates(bool check)
+{
+    if (check == m_checkUpdates)
+        return;
+    m_checkUpdates = check;
+    save("checkUpdates");
+}
+
+void TerminalSettings::setLastUpdateCheck(int64_t timestamp)
+{
+    if (timestamp == m_lastUpdateCheck)
+        return;
+    m_lastUpdateCheck = timestamp;
+    save("lastUpdateCheck");
 }

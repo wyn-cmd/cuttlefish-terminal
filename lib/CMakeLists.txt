@@ -15,6 +15,7 @@ add_library(terminal-emulator STATIC
     shellintegration.cpp
     terminal.cpp
     terminalinput.cpp
+    update.cpp
 )
 target_include_directories(terminal-emulator PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(terminal-emulator PRIVATE

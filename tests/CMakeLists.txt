@@ -9,6 +9,7 @@ add_executable(terminal-logic-tests
     logic/session_test.cpp
     logic/shellintegration_test.cpp
     logic/terminal_test.cpp
+    logic/update_test.cpp
 )
 target_link_libraries(terminal-logic-tests PRIVATE terminal-emulator GTest::gtest)
 target_compile_definitions(terminal-logic-tests PRIVATE TERMINAL_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
@@ -23,6 +24,7 @@ set(TERMINAL_WINDOW_SOURCES
     ../src/terminalsettings.cpp
     ../src/terminalwindow.cpp
     ../src/terminalwindowdialogs.cpp
+    ../src/updater.cpp
     ../src/windows.cpp
 )
 

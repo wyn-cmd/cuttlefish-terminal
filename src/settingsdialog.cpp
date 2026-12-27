@@ -9,6 +9,7 @@
 
 #include "base/event_loop.h"
 #include "base/i18n.h"
+#include "ui/button.h"
 #include "ui/dialog_window.h"
 #include "ui/label.h"
 #include "ui/painter.h"
@@ -24,6 +25,7 @@
 
 #include "terminalsettings.h"
 #include "terminalwindow.h"
+#include "updater.h"
 
 using namespace cutefish::ui;
 using cutefish::i18n::format;
@@ -329,6 +331,17 @@ public:
         visualBell->onToggled = [&settings](bool checked) { settings.setVisualBell(checked); };
         confirmPaste = behaviour->addRow(tr("Warn Before Pasting Multiple Lines"), true)->addControl<Switch>();
         confirmPaste->onToggled = [&settings](bool checked) { settings.setConfirmMultilinePaste(checked); };
+
+        Card* updates = addCard();
+        checkUpdates = updates->addRow(tr("Check for Updates Automatically"))->addControl<Switch>();
+        checkUpdates->onToggled = [&settings](bool checked) { settings.setCheckUpdates(checked); };
+
+        SettingRow* checkNowRow = updates->addRow(tr("Updates"), true);
+        checkNowButton = checkNowRow->addControl<Button>(tr("Check Now"));
+        checkNowButton->onClicked = [this] {
+            if (m_window)
+                m_window->checkForUpdates(true);
+        };
     }
 
     // The settings as they are now.
@@ -366,6 +379,7 @@ public:
         scrollback->setCurrentIndex(lines == kScrollbackLines.end() ? 0 : int(lines - kScrollbackLines.begin()));
         visualBell->setChecked(settings.visualBell());
         confirmPaste->setChecked(settings.confirmMultilinePaste());
+        checkUpdates->setChecked(settings.checkUpdates());
         requestLayout();
     }
 
@@ -390,6 +404,8 @@ public:
     RowComboBox* scrollback;
     Switch* visualBell;
     Switch* confirmPaste;
+    Switch* checkUpdates;
+    Button* checkNowButton;
 
 protected:
     // A column, large spacing between, at whole logical pixels.

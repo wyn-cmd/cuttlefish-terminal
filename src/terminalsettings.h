@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <string>
 
@@ -36,6 +37,8 @@ public:
     const std::string& colorScheme() const { return m_colorScheme; }
     double opacity() const { return m_opacity; }
     bool blur() const { return m_blur; }
+    bool checkUpdates() const { return m_checkUpdates; }
+    int64_t lastUpdateCheck() const { return m_lastUpdateCheck; }
 
     void setFontPointSize(int size);
     void setFontName(const std::string& name);
@@ -47,6 +50,8 @@ public:
     void setColorScheme(const std::string& scheme);
     void setOpacity(double opacity);
     void setBlur(bool blur);
+    void setCheckUpdates(bool check);
+    void setLastUpdateCheck(int64_t timestamp);
 
     // After any setting changed.
     cutefish::base::Signal<> changed;
@@ -65,4 +70,6 @@ private:
     std::string m_colorScheme = "TokyoNight";
     double m_opacity = 0.85;
     bool m_blur = true;
+    bool m_checkUpdates = true;
+    int64_t m_lastUpdateCheck = 0;
 };

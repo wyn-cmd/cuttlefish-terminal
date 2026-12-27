@@ -34,6 +34,7 @@
 #include "settingsdialog.h"
 #include "terminalpage.h"
 #include "terminalsettings.h"
+#include "updater.h"
 #include "windows.h"
 
 using namespace cutefish::ui;
@@ -383,10 +384,12 @@ TerminalWindow::TerminalWindow(Windows& windows, TerminalSettings& settings, Opt
 
     if (!options.startDirectory.empty()) {
         openTab(options.startDirectory, options.command);
-        return;
+    } else {
+        openTab("$PWD", options.command);
     }
 
-    openTab("$PWD", options.command);
+    if (updater::checkDue(m_settings))
+        checkForUpdates(false);
 }
 
 TerminalWindow::~TerminalWindow()

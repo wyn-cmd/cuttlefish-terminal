@@ -26,6 +26,7 @@ class WindowHeader;
 }
 
 #include "terminalpage.h"
+#include "update.h"
 
 class SettingsDialog;
 class TerminalSettings;
@@ -89,6 +90,7 @@ public:
     void flashBell();
     void showSettings();
     void showAbout();
+    void checkForUpdates(bool manual);
     void openLink(const std::string& url);
     void confirmPaste(const std::string& text, std::function<void()> action);
 
@@ -115,6 +117,7 @@ private:
     void openLinkNow(const std::string& url);
     void showLinkConfirm();
     void showPasteConfirm();
+    void showUpdatePrompt(const term::update::Release& release, const term::update::Plan& plan);
     void closeProtection(int index);
     void detachTab(int index, cutefish::ui::PointF position);
     void openTabMenu(int index, cutefish::ui::PointF position);
@@ -157,8 +160,12 @@ private:
     std::unique_ptr<cutefish::ui::ConfirmDialog> m_exitPrompt;
     std::unique_ptr<cutefish::ui::ConfirmDialog> m_pasteConfirm;
     std::unique_ptr<cutefish::ui::ConfirmDialog> m_linkConfirm;
+    std::unique_ptr<cutefish::ui::ConfirmDialog> m_updatePrompt;
+    std::unique_ptr<cutefish::ui::ConfirmDialog> m_updateResult;
     std::unique_ptr<SettingsDialog> m_settingsDialog;
     std::unique_ptr<cutefish::ui::AboutDialog> m_aboutDialog;
+    term::update::Release m_pendingRelease;
+    term::update::Plan m_pendingPlan;
     std::function<void()> m_pendingAction;
     std::function<void()> m_pendingPaste;
     std::string m_pendingLink;

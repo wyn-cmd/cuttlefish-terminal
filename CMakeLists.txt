@@ -27,9 +27,12 @@ add_executable(${PROJECT_NAME}
     src/terminalsettings.cpp
     src/terminalwindow.cpp
     src/terminalwindowdialogs.cpp
+    src/updater.cpp
     src/windows.cpp
 )
 target_include_directories(${PROJECT_NAME} PRIVATE src)
+target_compile_definitions(${PROJECT_NAME} PRIVATE
+    CUTTLEFISH_TERMINAL_VERSION="${PROJECT_VERSION}")
 target_link_libraries(${PROJECT_NAME} PRIVATE terminal-display)
 
 install(TARGETS ${PROJECT_NAME} RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
