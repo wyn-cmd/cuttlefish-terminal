@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing release tag to attach packages to (e.g. v1.0)'
+        description: 'Existing release tag to attach packages to (e.g. v0.7.1)'
         required: false
         default: ''
 
@@ -18,14 +18,14 @@ permissions:
 
 jobs:
   deb:
-    name: Build DEB
+    name: Build DEB (Debian trixie)
     runs-on: ubuntu-latest
     container: debian:trixie
     steps:
       - name: Install git and ca-certificates
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends git ca-certificates
+          apt-get install -y --no-install-recommends git ca-certificates curl
 
       - name: Check out source
         uses: actions/checkout@v4
@@ -44,29 +44,27 @@ jobs:
           echo "tag=$tag version=$version"
           test "$tag" = "$version"
 
+      - name: Enable Cutefish APT repository
+        run: |
+          mkdir -p /etc/apt/keyrings
+          curl -fsSLo /etc/apt/keyrings/cutefish.asc https://download.cutefish.org/debian/cutefish.asc
+          echo "deb [signed-by=/etc/apt/keyrings/cutefish.asc] https://download.cutefish.org/debian trixie-nightly main" \
+            > /etc/apt/sources.list.d/cutefish.list
+          apt-get update
+
       - name: Install build dependencies
         run: |
           apt-get install -y --no-install-recommends \
             build-essential debhelper fakeroot cmake ninja-build pkg-config \
-            libpcre2-dev libxkbcommon-dev libgtest-dev curl zsh fish \
-            cutefish-toolkit-dev cutefish-ghostty-vt-dev || \
-          apt-get install -y --no-install-recommends \
-            build-essential debhelper fakeroot cmake ninja-build pkg-config \
-            libpcre2-dev libxkbcommon-dev libgtest-dev curl zsh fish
+            libpcre2-dev libxkbcommon-dev curl zsh fish \
+            cutefish-toolkit cutefish-ghostty-vt-dev
 
       - name: Build DEB
         run: |
-          version=$(sed -n 's/^project(cuttlefish-terminal VERSION \([0-9][0-9.]*\).*/\1/p' CMakeLists.txt)
-          if dpkg -s cutefish-toolkit-dev >/dev/null 2>&1 && dpkg -s cutefish-ghostty-vt-dev >/dev/null 2>&1; then
-            ln -s packaging/debian debian
-            dpkg-buildpackage -us -uc -b
-            mkdir -p dist
-            cp ../cuttlefish-terminal_*_*.deb dist/
-          else
-            echo "cutefish-toolkit-dev or cutefish-ghostty-vt-dev is not available in default Debian repos."
-            echo "Enable the Cutefish apt repository in your runner or container to produce the .deb package."
-            exit 1
-          fi
+          ln -s packaging/debian debian
+          dpkg-buildpackage -us -uc -b
+          mkdir -p dist
+          cp ../cuttlefish-terminal_*_*.deb dist/
 
       - name: Write checksums
         run: |
@@ -88,12 +86,12 @@ jobs:
           fail_on_unmatched_files: true
 
   rpm:
-    name: Build RPM
+    name: Build RPM (Fedora 45)
     runs-on: ubuntu-latest
-    container: fedora:43
+    container: fedora:45
     steps:
-      - name: Install git and tar
-        run: dnf install -y git tar gzip
+      - name: Install git and packaging tools
+        run: dnf install -y git tar gzip curl binutils xz
 
       - name: Check out source
         uses: actions/checkout@v4
@@ -112,31 +110,49 @@ jobs:
           echo "tag=$tag version=$version"
           test "$tag" = "$version"
 
+      - name: Enable Cutefish COPR repository
+        run: |
+          cat > /etc/yum.repos.d/cutefish.repo << 'REPO'
+          [copr:spring-meowmeow:cutefish]
+          name=Copr repo for cutefish owned by spring-meowmeow
+          baseurl=https://download.copr.fedorainfracloud.org/results/spring-meowmeow/cutefish/fedora-$releasever-$basearch/
+          type=rpm-md
+          skip_if_unavailable=False
+          gpgcheck=1
+          gpgkey=https://download.copr.fedorainfracloud.org/results/spring-meowmeow/cutefish/pubkey.gpg
+          repo_gpgcheck=0
+          enabled=1
+          REPO
+
       - name: Install build dependencies
         run: |
           dnf install -y rpm-build cmake ninja-build gcc-c++ pkgconfig \
-            'pkgconfig(libpcre2-8)' 'pkgconfig(xkbcommon)' gtest-devel curl zsh fish \
-            cutefish-toolkit-devel cutefish-ghostty-vt-devel || \
-          dnf install -y rpm-build cmake ninja-build gcc-c++ pkgconfig \
-            'pkgconfig(libpcre2-8)' 'pkgconfig(xkbcommon)' gtest-devel curl zsh fish
+            'pkgconfig(libpcre2-8)' 'pkgconfig(xkbcommon)' curl zsh fish \
+            cutefish-toolkit
+
+      - name: Prepare static libghostty-vt
+        run: |
+          mkdir -p "$HOME/ghostty-vt"
+          curl -fsSL -o "$HOME/ghostty-vt/pkg.deb" \
+            https://download.cutefish.org/debian/pool/trixie-nightly/main/cutefish-ghostty-vt/cutefish-ghostty-vt-dev_1.0.1-1+ci20261224131713_amd64.deb
+          echo "5e385a5cc4409c19f998683f092eb02ac6d6989be038ce448e25bd1a2add672e  $HOME/ghostty-vt/pkg.deb" | sha256sum -c -
+          cd "$HOME/ghostty-vt"
+          ar x pkg.deb
+          tar xf data.tar.*
+          sed -i "s|/usr|$HOME/ghostty-vt/usr|g" "$HOME/ghostty-vt/usr/lib/x86_64-linux-gnu/pkgconfig/cutefish-ghostty-vt.pc"
 
       - name: Build RPM
         run: |
-          if rpm -q cutefish-toolkit-devel >/dev/null 2>&1 && rpm -q cutefish-ghostty-vt-devel >/dev/null 2>&1; then
-            version=$(sed -n 's/^project(cuttlefish-terminal VERSION \([0-9][0-9.]*\).*/\1/p' CMakeLists.txt)
-            mkdir -p "$HOME/rpmbuild/SOURCES"
-            git archive --format=tar.gz --prefix="cuttlefish-terminal-${version}/" HEAD \
-              -o "$HOME/rpmbuild/SOURCES/cuttlefish-terminal-${version}.tar.gz"
+          version=$(sed -n 's/^project(cuttlefish-terminal VERSION \([0-9][0-9.]*\).*/\1/p' CMakeLists.txt)
+          mkdir -p "$HOME/rpmbuild/SOURCES"
+          git archive --format=tar.gz --prefix="cuttlefish-terminal-${version}/" HEAD \
+            -o "$HOME/rpmbuild/SOURCES/cuttlefish-terminal-${version}.tar.gz"
+          PKG_CONFIG_PATH="$HOME/ghostty-vt/usr/lib/x86_64-linux-gnu/pkgconfig" \
             rpmbuild -bb packaging/fedora/cuttlefish-terminal.spec \
               --define "_topdir $HOME/rpmbuild" \
               --define "pkg_version ${version}"
-            mkdir -p dist
-            cp "$HOME"/rpmbuild/RPMS/*/cuttlefish-terminal-[0-9]*.rpm dist/
-          else
-            echo "cutefish-toolkit-devel or cutefish-ghostty-vt-devel is not available in default Fedora repos."
-            echo "Enable the Cutefish repository in your runner or container to produce the .rpm package."
-            exit 1
-          fi
+          mkdir -p dist
+          cp "$HOME"/rpmbuild/RPMS/*/cuttlefish-terminal-[0-9]*.rpm dist/
 
       - name: Write checksums
         run: |

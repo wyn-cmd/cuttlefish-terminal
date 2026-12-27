@@ -1,4 +1,4 @@
-%{!?pkg_version:%global pkg_version 1.0}
+%{!?pkg_version:%global pkg_version 0.7.1}
 
 Name:           cuttlefish-terminal
 Version:        %{pkg_version}
@@ -14,8 +14,7 @@ BuildRequires:  ninja-build
 BuildRequires:  gcc-c++
 BuildRequires:  pkgconfig(libpcre2-8)
 BuildRequires:  pkgconfig(xkbcommon)
-BuildRequires:  cutefish-toolkit-devel
-BuildRequires:  cutefish-ghostty-vt-devel
+BuildRequires:  cutefish-toolkit
 
 Requires:       curl
 

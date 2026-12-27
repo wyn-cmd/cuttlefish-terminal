@@ -1,5 +1,5 @@
-cuttlefish-terminal (1.0-1) unstable; urgency=medium
+cuttlefish-terminal (0.7.1-1) unstable; urgency=medium
 
-  * Initial release of Cuttlefish Terminal.
+  * Initial Cuttlefish Terminal release based on cutefish-terminal with power and performance improvements and self-update support.
 
- -- wyn-cmd <wyn-cmd@users.noreply.github.com>  Sun, 27 Dec 2026 21:00:00 +0800
+ -- wyn-cmd <wyn-cmd@users.noreply.github.com>  Sun, 27 Dec 2026 22:18:00 +0800
