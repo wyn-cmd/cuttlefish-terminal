@@ -1,4 +1,4 @@
-%{!?pkg_version:%global pkg_version 0.7.2}
+%{!?pkg_version:%global pkg_version 0.7.3}
 
 Name:           cuttlefish-terminal
 Version:        %{pkg_version}
@@ -42,6 +42,11 @@ CPU usage, and GPU work while staying responsive for typing and scrolling.
 %{_datadir}/locale/*/LC_MESSAGES/cuttlefish-terminal.mo
 
 %changelog
+* Mon Dec 28 2026 wyn-cmd <wyn-cmd@users.noreply.github.com> - 0.7.3-1
+- Show the app version in the About dialog.
+- Defer render updates while the window is hidden and cache tab titles to cut /proc reads.
+- Batch interleaved glyph runs per row and remove duplicate text blink timer updates.
+
 * Mon Dec 28 2026 wyn-cmd <wyn-cmd@users.noreply.github.com> - 0.7.2-1
 - Defer startup update check and reduce idle wakeups and paint allocations.
 - Avoid buffer memmove on partial PTY writes.

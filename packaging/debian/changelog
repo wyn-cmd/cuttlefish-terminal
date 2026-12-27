@@ -1,3 +1,11 @@
+cuttlefish-terminal (0.7.3-1) unstable; urgency=medium
+
+  * Show the app version in the About dialog.
+  * Defer render updates while the window is hidden and cache tab titles to cut /proc reads.
+  * Batch interleaved glyph runs per row and remove duplicate text blink timer updates.
+
+ -- wyn-cmd <wyn-cmd@users.noreply.github.com>  Mon, 28 Dec 2026 01:13:00 +0800
+
 cuttlefish-terminal (0.7.2-1) unstable; urgency=medium
 
   * Defer startup update check and reduce idle wakeups and paint allocations.

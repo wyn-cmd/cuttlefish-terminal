@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(cuttlefish-terminal VERSION 0.7.2 LANGUAGES CXX)
+project(cuttlefish-terminal VERSION 0.7.3 LANGUAGES CXX)
 
 # Without a build type nothing would be optimised.
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
