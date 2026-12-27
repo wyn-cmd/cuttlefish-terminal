@@ -33,7 +33,7 @@ void TerminalWindow::showAbout()
     }
 
     m_aboutDialog = std::make_unique<AboutDialog>(m_window.get());
-    m_aboutDialog->setName("Lowatt");
+    m_aboutDialog->setName("Cuttlefish Terminal");
     m_aboutDialog->setDescription(tr("Runs a shell and the programs started in it."));
     m_aboutDialog->setIconSource("utilities-terminal");
     m_aboutDialog->onClosed = [this] {

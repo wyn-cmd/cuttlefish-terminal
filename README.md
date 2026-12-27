@@ -1,8 +1,8 @@
-# Lowatt
+# Cuttlefish Terminal
 
 A terminal emulator for Cutefish made for battery life and performance: it
 does as little CPU and GPU work as it can while staying quick to type and
-scroll in. Lowatt is a fork of
+scroll in. Cuttlefish Terminal is a fork of
 [cutefish-terminal](https://github.com/cutefishos/terminal) by Reion Wong and
 the CutefishOS contributors, and keeps its features and its look.
 
@@ -24,26 +24,29 @@ the CutefishOS contributors, and keeps its features and its look.
 - **Less work for each cell, link and title**, and no blur asked of the
   compositor behind an opaque window.
 
-`tests/viewbench` measures this. Drawn headless in software at 1200x800,
-against cutefish-terminal 3189cbd on the same machine:
+Measured in a Cutefish session on Intel Raptor Lake-P graphics, against
+cutefish-terminal 3189cbd built the same way and given the same output. CPU
+and GPU time are the terminal's own, the median of three runs:
 
-| Workload | cutefish-terminal | Lowatt |
+| Workload | cutefish-terminal | Cuttlefish Terminal |
 | --- | --- | --- |
-| Focused and idle for 40 s | 67 wakeups | 19 wakeups, none after the cursor stops |
-| Flood of output, 40 reads a frame | 1550 µs of CPU a frame | 1415 µs |
-| Whole screen redrawn | 1341 µs | 1277 µs |
-| Scrolling by a line | 1280 µs | 1266 µs |
-| Typing | 178 µs | 178 µs |
-| Output in a hidden tab | 151 µs | 149 µs |
+| Lines scrolling by for 18 s, CPU | 1750 ms | 890 ms |
+| Lines scrolling by for 18 s, GPU | 312 ms | 160 ms |
+| Whole screen redrawn 30 times a second for 14 s, CPU | 390 ms | 210 ms |
+| Whole screen redrawn 30 times a second for 14 s, GPU | 113 ms | 80 ms |
+| Idle for 20 s, times the process woke (two runs) | 131 and 166 | 1 and 2 |
 
-Times are the median of three runs; differences of a few percent are within
-the noise. So the saving is mostly in an idle window, with a smaller one under
-heavy output. The GPU's work and battery life have not been measured. With a
-steady cursor, the last frame of each workload is the same as
-cutefish-terminal's, pixel for pixel.
+The original's scrolling runs varied widely, from 940 to 2050 ms of CPU.
+Memory use is the same. The compositor's share and battery life have not been
+measured.
 
-It installs beside cutefish-terminal: the program is `lowatt`, with its own
-settings in `~/.config/cutefish/lowatt.conf`.
+`tests/viewbench` compares the same work drawn headless in software, where
+most differences are small: 9% less CPU in a flood of output, 5% in whole
+screen redraws, and none to speak of in typing or scrolling. With a steady
+cursor its last frames match cutefish-terminal's pixel for pixel.
+
+It installs beside cutefish-terminal: the program is `cuttlefish-terminal`, with its own
+settings in `~/.config/cutefish/cuttlefish-terminal.conf`.
 
 ## How it is built
 
@@ -56,7 +59,7 @@ the click-to-move logic of Ghostty's `Screen.promptClickLine` and
 
 ## Dependencies
 
-Lowatt is built on [cutefish-toolkit](https://github.com/cutefishos/cutefish-toolkit)
+Cuttlefish Terminal is built on [cutefish-toolkit](https://github.com/cutefishos/cutefish-toolkit)
 and libghostty-vt 1.0, linked statically; install both first. libghostty-vt
 is found as the pkg-config module `cutefish-ghostty-vt`, which the Cutefish
 package `cutefish-ghostty-vt-dev` provides.

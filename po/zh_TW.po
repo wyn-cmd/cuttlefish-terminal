@@ -1,6 +1,6 @@
 msgid ""
 msgstr ""
-"Project-Id-Version: lowatt\n"
+"Project-Id-Version: cuttlefish-terminal\n"
 "Report-Msgid-Bugs-To: \n"
 "POT-Creation-Date: 2026-10-31 16:05+0800\n"
 "PO-Revision-Date: 2026-10-31 16:05+0800\n"
@@ -186,7 +186,7 @@ msgstr "取消"
 msgid "OK"
 msgstr "好"
 
-#: lowatt.desktop
+#: cuttlefish-terminal.desktop
 msgid "Terminal"
 msgstr "終端機"
 

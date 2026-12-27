@@ -109,7 +109,7 @@ TEST(TabsTest, LanguageChangeKeepsTheShellsAndTheSearch)
     EXPECT_TRUE(driver.hasFocus("find:field"));
     driver.typeText("needle");
 
-    driver.chooseMenuItem("Lowatt", "Settings…");
+    driver.chooseMenuItem("Cuttlefish Terminal", "Settings…");
     ui::TestDriver& settings = scenario.dialog(driver);
     ASSERT_NE(&settings.window(), &driver.window());
     const ui::View* settingsContent = settings.find("settings:content");

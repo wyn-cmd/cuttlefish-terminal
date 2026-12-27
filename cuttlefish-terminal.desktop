@@ -1,11 +1,11 @@
 [Desktop Entry]
 Version=1.0
-Name=Lowatt
+Name=Cuttlefish Terminal
 GenericName=Terminal
-Exec=lowatt
+Exec=cuttlefish-terminal
 Icon=utilities-terminal
 Terminal=false
 Type=Application
 Categories=System;TerminalEmulator;
 StartupNotify=true
-StartupWMClass=lowatt
+StartupWMClass=cuttlefish-terminal

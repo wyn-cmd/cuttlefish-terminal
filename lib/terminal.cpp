@@ -16,7 +16,7 @@
 namespace term {
 
 // What a program reads back from XTVERSION.
-static constexpr std::string_view kVersion = "lowatt 1.0";
+static constexpr std::string_view kVersion = "cuttlefish-terminal 1.0";
 
 // The library calls these during a write, so they only note what happened or
 // hand bytes on; nothing here writes to the terminal again.

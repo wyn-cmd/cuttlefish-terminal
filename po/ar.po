@@ -187,7 +187,7 @@ msgstr "إلغاء"
 msgid "OK"
 msgstr "موافق"
 
-#: lowatt.desktop
+#: cuttlefish-terminal.desktop
 msgid "Terminal"
 msgstr "الوحدة الطرفية"
 
