@@ -38,3 +38,8 @@ CPU usage, and GPU work while staying responsive for typing and scrolling.
 %{_bindir}/cuttlefish-terminal
 %{_datadir}/applications/cuttlefish-terminal.desktop
 %{_datadir}/cuttlefish-terminal/
+%{_datadir}/locale/*/LC_MESSAGES/cuttlefish-terminal.mo
+
+%changelog
+* Sun Dec 27 2026 wyn-cmd <wyn-cmd@users.noreply.github.com> - 0.7.1-1
+- Initial Cuttlefish Terminal release.
