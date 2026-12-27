@@ -1,4 +1,4 @@
-%{!?pkg_version:%global pkg_version 0.7.1}
+%{!?pkg_version:%global pkg_version 0.7.2}
 
 Name:           cuttlefish-terminal
 Version:        %{pkg_version}
@@ -12,6 +12,7 @@ Source0:        %{name}-%{version}.tar.gz
 BuildRequires:  cmake
 BuildRequires:  ninja-build
 BuildRequires:  gcc-c++
+BuildRequires:  gettext
 BuildRequires:  pkgconfig(libpcre2-8)
 BuildRequires:  pkgconfig(xkbcommon)
 BuildRequires:  cutefish-toolkit
@@ -41,5 +42,9 @@ CPU usage, and GPU work while staying responsive for typing and scrolling.
 %{_datadir}/locale/*/LC_MESSAGES/cuttlefish-terminal.mo
 
 %changelog
+* Mon Dec 28 2026 wyn-cmd <wyn-cmd@users.noreply.github.com> - 0.7.2-1
+- Defer startup update check and reduce idle wakeups and paint allocations.
+- Avoid buffer memmove on partial PTY writes.
+
 * Sun Dec 27 2026 wyn-cmd <wyn-cmd@users.noreply.github.com> - 0.7.1-1
 - Initial Cuttlefish Terminal release.

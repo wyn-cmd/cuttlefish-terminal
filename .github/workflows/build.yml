@@ -55,7 +55,7 @@ jobs:
       - name: Install build dependencies
         run: |
           apt-get install -y --no-install-recommends \
-            build-essential debhelper fakeroot cmake ninja-build pkg-config \
+            build-essential debhelper fakeroot cmake ninja-build pkg-config gettext \
             libpcre2-dev libxkbcommon-dev curl zsh fish \
             cutefish-toolkit cutefish-ghostty-vt-dev
 
@@ -126,7 +126,7 @@ jobs:
 
       - name: Install build dependencies
         run: |
-          dnf install -y rpm-build cmake ninja-build gcc-c++ pkgconfig \
+          dnf install -y rpm-build cmake ninja-build gcc-c++ pkgconfig gettext \
             'pkgconfig(libpcre2-8)' 'pkgconfig(xkbcommon)' curl zsh fish \
             cutefish-toolkit
 
