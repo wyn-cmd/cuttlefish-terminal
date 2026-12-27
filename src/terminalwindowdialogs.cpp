@@ -35,7 +35,13 @@ void TerminalWindow::showAbout()
 
     m_aboutDialog = std::make_unique<AboutDialog>(m_window.get());
     m_aboutDialog->setName("Cuttlefish Terminal");
-    m_aboutDialog->setDescription(tr("Runs a shell and the programs started in it."));
+    std::string description = tr("Runs a shell and the programs started in it.");
+#ifdef CUTTLEFISH_TERMINAL_VERSION
+    description += "\n";
+    description += tr("Version ");
+    description += CUTTLEFISH_TERMINAL_VERSION;
+#endif
+    m_aboutDialog->setDescription(std::move(description));
     m_aboutDialog->setIconSource("utilities-terminal");
     m_aboutDialog->onClosed = [this] {
         std::shared_ptr<AboutDialog> doomed(std::move(m_aboutDialog));

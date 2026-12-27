@@ -4,6 +4,7 @@
 #include "session.h"
 
 #include <climits>
+#include <cstdio>
 #include <filesystem>
 #include <optional>
 #include <pwd.h>
@@ -52,8 +53,10 @@ static std::string expandDirectory(const std::string& text)
 // The link of a process's working directory, which only its own user can read.
 static std::optional<std::string> directoryOf(int pid)
 {
+    char linkPath[64];
+    std::snprintf(linkPath, sizeof(linkPath), "/proc/%d/cwd", pid);
     char path[PATH_MAX];
-    const ssize_t length = ::readlink(("/proc/" + std::to_string(pid) + "/cwd").c_str(), path, sizeof(path));
+    const ssize_t length = ::readlink(linkPath, path, sizeof(path));
     if (length < 0)
         return std::nullopt;
     return strings::sanitizedUtf8(std::string_view(path, size_t(length)));
@@ -206,7 +209,9 @@ const Session::Foreground& Session::foreground()
         return m_foreground;
 
     // /proc/<pid>/stat: "pid (name) state ppid ...", the name in the outermost parentheses.
-    const std::optional<std::string> stat = cutefish::base::file::read("/proc/" + std::to_string(group) + "/stat");
+    char statPath[64];
+    std::snprintf(statPath, sizeof(statPath), "/proc/%d/stat", group);
+    const std::optional<std::string> stat = cutefish::base::file::read(statPath);
     if (!stat)
         return m_foreground;
     const size_t open = stat->find('(');
@@ -263,9 +268,12 @@ std::string Session::title()
         directory = directoryOf(processId()).value_or(std::string());
     }
 
-    std::string home = cutefish::base::paths::home();
-    while (home.size() > 1 && home.back() == '/')
-        home.pop_back();
+    static const std::string home = [] {
+        std::string value = cutefish::base::paths::home();
+        while (value.size() > 1 && value.back() == '/')
+            value.pop_back();
+        return value;
+    }();
     while (directory.size() > 1 && directory.back() == '/')
         directory.pop_back();
     if (directory == home || directory == "/")

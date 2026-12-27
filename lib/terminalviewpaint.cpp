@@ -18,7 +18,7 @@ namespace term {
 
 void TerminalView::scheduleUpdate()
 {
-    if (!m_tabVisible) {
+    if (!m_tabVisible || (window() && window()->isHidden())) {
         m_deferredUpdate = true;
         return;
     }
@@ -148,7 +148,8 @@ void TerminalView::paint(ui::Painter& painter)
     // The window repaints its focus view when the keyboard comes or goes.
     reportFocus();
     updateCursorBlinkTimer();
-    updateTextBlinkTimer();
+    if (m_deferredUpdate && (!window() || !window()->isHidden()))
+        requestFrameSync();
     if (painter.scale() != m_font.scale())
         updateGeometry(painter.scale());
 
@@ -278,6 +279,7 @@ void TerminalView::paintRows(ui::Painter& painter)
         const bool cursorOnRow = showCursor && line == cursor.viewport_y;
         const int baseline = rowTop + cell.baseline;
         bool rowHasBlink = false;
+        const size_t rowGlyphStart = m_paintGlyphs.size();
 
         bool bgRunActive = false;
         ui::Color bgRunColor;
@@ -498,6 +500,31 @@ void TerminalView::paintRows(ui::Painter& painter)
             m_paintGlyphs.push_back({offset, length, fontStyle, textColor, box.x(), baseline});
         }
         flushBg();
+
+        if (m_paintGlyphs.size() - rowGlyphStart > 2) {
+            size_t switches = 0;
+            for (size_t i = rowGlyphStart + 1; i < m_paintGlyphs.size(); ++i) {
+                const PaintGlyph& prev = m_paintGlyphs[i - 1];
+                const PaintGlyph& cur = m_paintGlyphs[i];
+                if (prev.style != cur.style || prev.color != cur.color) {
+                    if (++switches >= 2) {
+                        std::stable_sort(m_paintGlyphs.begin() + std::ptrdiff_t(rowGlyphStart), m_paintGlyphs.end(),
+                                         [](const PaintGlyph& a, const PaintGlyph& b) {
+                                             if (a.style != b.style)
+                                                 return a.style < b.style;
+                                             const uint32_t ka = (uint32_t(a.color.a) << 24)
+                                                     | (uint32_t(a.color.r) << 16) | (uint32_t(a.color.g) << 8)
+                                                     | uint32_t(a.color.b);
+                                             const uint32_t kb = (uint32_t(b.color.a) << 24)
+                                                     | (uint32_t(b.color.r) << 16) | (uint32_t(b.color.g) << 8)
+                                                     | uint32_t(b.color.b);
+                                             return ka < kb;
+                                         });
+                        break;
+                    }
+                }
+            }
+        }
 
         if (line >= 0 && size_t(line) < m_blinkingRows.size()) {
             if (firstCol == 0 && lastCol >= m_columns - 1)
