@@ -48,7 +48,7 @@ static constexpr double kHeaderHeight = 38;
 static constexpr double kTabBarHeight = 34;
 static constexpr double kTrackBottom = 4;
 // What a tab dragged between windows of this process carries.
-static constexpr const char* kTabMimeType = "application/x-cutefish-terminal-tab";
+static constexpr const char* kTabMimeType = "application/x-lowatt-tab";
 // The "+" button at the tab bar's end.
 static constexpr double kNewTabButtonSize = 28;
 // From the track's end and from the window's edge to the button.
@@ -909,7 +909,7 @@ void TerminalWindow::buildMainMenu()
     m_mainMenu = std::make_unique<Menu>();
     const uint32_t ctrlShift = cutefish::ui::ControlModifier | cutefish::ui::ShiftModifier;
 
-    Menu* application = m_mainMenu->addSubmenu(tr("Terminal"));
+    Menu* application = m_mainMenu->addSubmenu("Lowatt");
     application->setRole(MenuRole::Application);
     application->addItem(tr("About Terminal"), [this] { showAbout(); });
     application->addSeparator();

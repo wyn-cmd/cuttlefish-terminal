@@ -1,9 +1,11 @@
 [Desktop Entry]
 Version=1.0
-Name=Terminal
-Exec=/usr/bin/cutefish-terminal
+Name=Lowatt
+GenericName=Terminal
+Exec=lowatt
 Icon=utilities-terminal
 Terminal=false
 Type=Application
 Categories=System;TerminalEmulator;
 StartupNotify=true
+StartupWMClass=lowatt

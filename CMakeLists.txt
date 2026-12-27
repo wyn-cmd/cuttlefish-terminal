@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(cutefish-terminal VERSION 1.0 LANGUAGES CXX)
+project(lowatt VERSION 1.0 LANGUAGES CXX)
 
 # Without a build type nothing would be optimised.
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
@@ -33,10 +33,10 @@ target_include_directories(${PROJECT_NAME} PRIVATE src)
 target_link_libraries(${PROJECT_NAME} PRIVATE terminal-display)
 
 install(TARGETS ${PROJECT_NAME} RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-install(DIRECTORY shell-integration DESTINATION ${CMAKE_INSTALL_DATADIR}/cutefish-terminal)
+install(DIRECTORY shell-integration DESTINATION ${CMAKE_INSTALL_DATADIR}/lowatt)
 
-cutefish_add_translations(cutefish-terminal SOURCES src DESKTOP_FILES cutefish-terminal.desktop)
-install(FILES ${CMAKE_CURRENT_BINARY_DIR}/cutefish-terminal.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+cutefish_add_translations(lowatt SOURCES src DESKTOP_FILES lowatt.desktop)
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/lowatt.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 
 if(BUILD_TESTING)
     add_subdirectory(tests)

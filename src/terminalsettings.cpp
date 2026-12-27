@@ -27,7 +27,7 @@ TerminalSettings::~TerminalSettings() = default;
 
 std::string TerminalSettings::defaultPath()
 {
-    return cutefish::base::paths::cutefishConfig("terminal");
+    return cutefish::base::paths::cutefishConfig("lowatt");
 }
 
 void TerminalSettings::save(const std::string& key)
