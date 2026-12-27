@@ -54,7 +54,10 @@ TerminalPage::TerminalPage(TerminalWindow* window, const std::string& path, cons
     m_terminal->onLinkActivated = [this](const std::string& url) { m_window->openLink(url); };
 
     m_connections.push_back(m_session->finished.connect([this] { terminalClosed(); }));
-    m_connections.push_back(m_session->titleChanged.connect([this] { titleChanged(); }));
+    m_connections.push_back(m_session->titleChanged.connect([this] {
+        m_titleDirty = true;
+        titleChanged();
+    }));
     m_connections.push_back(m_terminal->notifyBell.connect([this] { m_window->flashBell(); }));
     m_connections.push_back(m_terminal->multilinePasteRequested.connect([this](const std::string& text) {
         // The shell can exit and close the tab while the dialog is open.
@@ -97,12 +100,19 @@ void TerminalPage::setTerminalWindow(TerminalWindow* window)
 void TerminalPage::setCustomTitle(const std::string& title)
 {
     m_customTitle = title;
+    m_titleDirty = true;
     titleChanged();
 }
 
 std::string TerminalPage::title() const
 {
-    return !m_customTitle.empty() ? m_customTitle : m_session->title();
+    if (!m_customTitle.empty())
+        return m_customTitle;
+    if (m_titleDirty) {
+        m_cachedTitle = m_session->title();
+        m_titleDirty = false;
+    }
+    return m_cachedTitle;
 }
 
 void TerminalPage::applySettings()

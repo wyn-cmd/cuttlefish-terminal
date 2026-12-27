@@ -74,6 +74,8 @@ private:
 
     TerminalWindow* m_window;
     std::string m_customTitle;
+    mutable std::string m_cachedTitle;
+    mutable bool m_titleDirty = true;
     std::vector<std::string> m_command;
     std::unique_ptr<term::Session> m_session;
     term::TerminalView* m_terminal;
