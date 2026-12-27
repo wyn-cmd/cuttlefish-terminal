@@ -68,8 +68,8 @@ private:
     bool m_visualBell = false;
     bool m_confirmMultilinePaste = true;
     std::string m_colorScheme = "TokyoNight";
-    double m_opacity = 0.85;
-    bool m_blur = true;
+    double m_opacity = 1.0;
+    bool m_blur = false;
     bool m_checkUpdates = true;
     int64_t m_lastUpdateCheck = 0;
 };
