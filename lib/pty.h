@@ -69,6 +69,8 @@ public:
     void terminate();
 
     std::function<void(const char* data, size_t length)> onOutput;
+    // Once after a wakeup finishes reading available output chunks.
+    std::function<void()> onOutputBatch;
     // The exit status, and whether a signal ended the program.
     std::function<void(int status, bool signaled)> onExit;
 

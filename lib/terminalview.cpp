@@ -9,6 +9,7 @@
 
 #include "base/paths.h"
 #include "ui/clipboard.h"
+#include "ui/frame_client.h"
 #include "ui/window.h"
 
 #include "colorschemes.h"
@@ -31,6 +32,41 @@ static ui::Color colorOf(uint32_t rgb)
 {
     return ui::Color::rgb(rgb);
 }
+
+class TerminalView::FrameSync : public ui::FrameClient
+{
+public:
+    FrameSync(ui::Window* window, TerminalView* view)
+        : ui::FrameClient(window)
+        , m_view(view)
+    {
+    }
+
+    void request()
+    {
+        if (!isTicking())
+            startTicking();
+    }
+
+    void cancel()
+    {
+        if (isTicking())
+            stopTicking();
+    }
+
+protected:
+    void tick(uint64_t) override
+    {
+        stopTicking();
+        if (m_view->m_deferredUpdate) {
+            m_view->m_deferredUpdate = false;
+            m_view->updateRenderState();
+        }
+    }
+
+private:
+    TerminalView* m_view;
+};
 
 TerminalView::TerminalView()
 {
@@ -56,8 +92,16 @@ TerminalView::TerminalView()
     m_cursorBlinkTimer.onTimeout = [this] { blinkCursor(); };
     m_textBlinkTimer.setInterval(kTextBlinkInterval);
     m_textBlinkTimer.onTimeout = [this] {
+        if (!m_tabVisible || !window() || window()->isHidden() || !hasBlinkingText()) {
+            m_textBlinkTimer.stop();
+            m_textHidden = false;
+            return;
+        }
         m_textHidden = !m_textHidden;
-        requestPaint();
+        for (size_t line = 0; line < m_blinkingRows.size(); ++line) {
+            if (m_blinkingRows[line])
+                damage(rowRect(int(line)));
+        }
     };
     m_holdTimeout.setSingleShot(true);
     m_holdTimeout.onTimeout = [this] {
@@ -77,6 +121,7 @@ TerminalView::TerminalView()
 TerminalView::~TerminalView()
 {
     *m_alive = false;
+    m_frameSync.reset();
     m_search.reset();
     ghostty_selection_gesture_event_free(m_tickEvent);
     ghostty_selection_gesture_event_free(m_releaseEvent);
@@ -123,9 +168,38 @@ void TerminalView::setSession(Session* session)
     scheduleUpdate();
 }
 
+void TerminalView::setTabVisible(bool visible)
+{
+    if (visible == m_tabVisible)
+        return;
+    m_tabVisible = visible;
+    if (!visible) {
+        m_cursorBlinkTimer.stop();
+        m_cursorHidden = false;
+        m_textBlinkTimer.stop();
+        m_textHidden = false;
+        if (m_frameSync)
+            m_frameSync->cancel();
+        m_framePending = false;
+        return;
+    }
+    if (m_deferredUpdate || m_updatePending) {
+        m_deferredUpdate = false;
+        m_updatePending = false;
+        updateRenderState();
+    }
+    noteActivity();
+    updateCursorBlinkTimer();
+    updateTextBlinkTimer();
+}
+
 void TerminalView::setColorScheme(const std::string& name)
 {
+    if (m_colorSchemeApplied && name == m_colorScheme && m_session == m_colorSchemeSession)
+        return;
     m_colorScheme = name;
+    m_colorSchemeApplied = true;
+    m_colorSchemeSession = m_session;
     const ColorScheme& scheme = colorScheme(name);
     m_background = colorOf(scheme.background);
     m_foreground = colorOf(scheme.foreground);
@@ -137,19 +211,25 @@ void TerminalView::setColorScheme(const std::string& name)
 
 void TerminalView::setBackgroundOpacity(double opacity)
 {
-    m_opacity = std::clamp(opacity, 0.0, 1.0);
+    const double clamped = std::clamp(opacity, 0.0, 1.0);
+    if (clamped == m_opacity)
+        return;
+    m_opacity = clamped;
     requestPaint();
 }
 
 void TerminalView::setLinkColor(ui::Color color)
 {
+    if (color == m_linkColor)
+        return;
     m_linkColor = color;
-    if (!m_linkSegments.empty())
-        requestPaint();
+    damageLinkSegments(m_linkSegments);
 }
 
 void TerminalView::setTerminalFont(const std::string& family, double pointSize)
 {
+    if (family == m_fontFamily && pointSize == m_fontPointSize)
+        return;
     m_fontFamily = family;
     m_fontPointSize = pointSize;
     m_font.setFont(family, pointSize);
@@ -159,6 +239,8 @@ void TerminalView::setTerminalFont(const std::string& family, double pointSize)
 
 void TerminalView::setBlinkingCursor(bool blinking)
 {
+    if (blinking != m_blinkingCursor)
+        noteActivity();
     m_blinkingCursor = blinking;
     applyCursorStyle();
 }
@@ -219,17 +301,68 @@ std::pair<int, int> TerminalView::cellAt(ui::PointF point) const
             std::clamp(int(std::floor(y / cell.height)), 0, m_lines - 1)};
 }
 
+static ui::RectF intersectRect(const ui::RectF& a, const ui::RectF& b)
+{
+    const double x0 = std::max(a.x, b.x);
+    const double y0 = std::max(a.y, b.y);
+    const double x1 = std::min(a.x + a.width, b.x + b.width);
+    const double y1 = std::min(a.y + a.height, b.y + b.height);
+    if (x1 <= x0 || y1 <= y0)
+        return {};
+    return {x0, y0, x1 - x0, y1 - y0};
+}
+
 ui::RectF TerminalView::rowRect(int line, int count) const
 {
     const double s = m_font.scale();
     const double top = (gridTop() + line * m_font.metrics().height) / s - m_scrollOffset;
-    return {0, top - 1, geometry().width, count * cellHeightLogical() + 2};
+    return intersectRect({0, top - 1, geometry().width, count * cellHeightLogical() + 2}, gridClipRect());
+}
+
+ui::RectF TerminalView::cellRect(int column, int line) const
+{
+    const CellMetrics& cell = m_font.metrics();
+    const double s = m_font.scale();
+    // One cell of horizontal padding on each side covers wide glyphs and italic overhang.
+    const int first = std::max(0, column - 1);
+    const int last = std::min(m_columns - 1, column + 2);
+    const double x = (gridLeft() + first * cell.width) / s;
+    const double width = double((last - first + 1) * cell.width) / s;
+    const double top = (gridTop() + line * cell.height) / s - m_scrollOffset;
+    return intersectRect({x - 1, top - 1, width + 2, cellHeightLogical() + 2}, gridClipRect());
+}
+
+ui::RectF TerminalView::gridClipRect() const
+{
+    const double margin = gridTop() / m_font.scale();
+    return {margin, margin, std::max(0.0, geometry().width - 2 * margin),
+            std::max(0.0, geometry().height - 2 * margin)};
+}
+
+void TerminalView::damage(const ui::RectF& rect)
+{
+    if (rect.width > 0 && rect.height > 0)
+        requestPaint(rect);
+}
+
+void TerminalView::ensureWindowClients()
+{
+    if (window() && (!m_scroller || m_scroller->window() != window()))
+        m_scroller = std::make_unique<ui::Scroller>(window(), this);
+    if (window() && (!m_frameSync || m_frameSync->window() != window()))
+        m_frameSync = std::make_unique<FrameSync>(window(), this);
+}
+
+void TerminalView::requestFrameSync()
+{
+    ensureWindowClients();
+    if (m_frameSync)
+        m_frameSync->request();
 }
 
 void TerminalView::layout()
 {
-    if (window() && (!m_scroller || m_scroller->window() != window()))
-        m_scroller = std::make_unique<ui::Scroller>(window(), this);
+    ensureWindowClients();
     updateGeometry();
     requestPaint();
 }
@@ -254,6 +387,7 @@ void TerminalView::updateGeometry(double scale)
     if (columns != m_columns || lines != m_lines) {
         m_columns = columns;
         m_lines = lines;
+        m_blinkingRows.assign(size_t(m_lines + 2), 0);
         if (m_scroller)
             m_scroller->cancel(false);
         m_scrollOffset = 0;
@@ -289,8 +423,12 @@ void TerminalView::setScrollOffset(double offset)
 {
     if (offset == m_scrollOffset)
         return;
+    const double s = m_font.scale();
+    const bool moved = std::lround(offset * s) != std::lround(m_scrollOffset * s);
     m_scrollOffset = offset;
-    requestPaint();
+    // Rows are drawn on whole device pixels, so less than one shows nothing new.
+    if (moved)
+        requestPaint();
 }
 
 // Output only grows the history, follows it at the bottom or drops its
@@ -318,7 +456,7 @@ void TerminalView::scrollChanged(bool byOutput)
     // has to show the rows moved to.
     if (moved && !byOutput)
         updateRenderState();
-    else
+    else if (!m_updatingRenderState)
         scheduleUpdate();
 }
 
@@ -372,26 +510,98 @@ bool TerminalView::hasKeyboard() const
     return window && hasFocus() && window->hasKeyboardFocus();
 }
 
-void TerminalView::restartCursorBlink()
+bool TerminalView::shouldBlinkCursor() const
 {
+    return m_cursorBlinks && !m_cursorIdle && m_cursorVisible && m_lastCursor.second >= 0 && m_tabVisible
+            && hasKeyboard();
+}
+
+// Typing, output or the keyboard's arrival: an idle cursor blinks again.
+void TerminalView::noteActivity()
+{
+    m_lastActivity = std::chrono::steady_clock::now();
+    if (m_cursorIdle) {
+        m_cursorIdle = false;
+        updateCursorBlinkTimer();
+    }
+}
+
+void TerminalView::updateCursorBlinkTimer()
+{
+    if (shouldBlinkCursor()) {
+        if (!m_cursorBlinkTimer.isActive())
+            m_cursorBlinkTimer.start();
+        return;
+    }
+    if (m_cursorBlinkTimer.isActive())
+        m_cursorBlinkTimer.stop();
+    if (m_cursorHidden) {
+        m_cursorHidden = false;
+        if (m_lastCursor.second >= 0)
+            damage(cellRect(m_lastCursor.first, m_lastCursor.second));
+    }
+}
+
+void TerminalView::restartCursorBlink(bool paintNow)
+{
+    const bool wasHidden = m_cursorHidden;
     m_cursorHidden = false;
-    if (m_cursorBlinks && hasKeyboard())
+    if (shouldBlinkCursor())
         m_cursorBlinkTimer.start();
-    if (m_lastCursor.second >= 0)
-        requestPaint(rowRect(m_lastCursor.second));
+    else
+        m_cursorBlinkTimer.stop();
+    if ((paintNow || wasHidden) && m_lastCursor.second >= 0)
+        damage(cellRect(m_lastCursor.first, m_lastCursor.second));
 }
 
 void TerminalView::blinkCursor()
 {
-    // Without the keyboard the cursor stays drawn, in its unfocused state.
-    if (!hasKeyboard()) {
+    // Without the keyboard, visibility, or a cursor on screen, stay steady.
+    if (!shouldBlinkCursor()) {
         m_cursorBlinkTimer.stop();
+        if (!m_cursorHidden)
+            return;
         m_cursorHidden = false;
     } else {
         m_cursorHidden = !m_cursorHidden;
+        // Stops only as the cursor shows, so it is never left hidden.
+        if (!m_cursorHidden && std::chrono::steady_clock::now() - m_lastActivity >= m_cursorIdleLimit) {
+            m_cursorIdle = true;
+            m_cursorBlinkTimer.stop();
+        }
     }
     if (m_lastCursor.second >= 0)
-        requestPaint(rowRect(m_lastCursor.second));
+        damage(cellRect(m_lastCursor.first, m_lastCursor.second));
+}
+
+bool TerminalView::hasBlinkingText() const
+{
+    return std::any_of(m_blinkingRows.begin(), m_blinkingRows.end(), [](uint8_t row) { return row != 0; });
+}
+
+void TerminalView::updateTextBlinkTimer()
+{
+    const bool active = hasBlinkingText() && m_tabVisible && window() && !window()->isHidden();
+    if (active) {
+        if (!m_textBlinkTimer.isActive())
+            m_textBlinkTimer.start();
+    } else {
+        if (m_textBlinkTimer.isActive())
+            m_textBlinkTimer.stop();
+        if (m_textHidden) {
+            m_textHidden = false;
+            for (size_t line = 0; line < m_blinkingRows.size(); ++line) {
+                if (m_blinkingRows[line])
+                    damage(rowRect(int(line)));
+            }
+        }
+    }
+}
+
+void TerminalView::damageLinkSegments(const std::vector<LinkSegment>& segments)
+{
+    for (const LinkSegment& segment : segments)
+        damage(rowRect(segment.line));
 }
 
 // A program that asked hears when the keyboard comes or goes, the view's
@@ -402,7 +612,9 @@ void TerminalView::reportFocus()
     if (focused == m_reportedFocus)
         return;
     m_reportedFocus = focused;
-    if (!focused)
+    if (focused)
+        noteActivity();
+    else
         releaseHeldKey();
     if (Terminal* terminal = this->terminal())
         terminal->sendFocus(focused);
@@ -411,8 +623,9 @@ void TerminalView::reportFocus()
 void TerminalView::focusIn(ui::FocusReason)
 {
     reportFocus();
-    restartCursorBlink();
-    requestPaint();
+    restartCursorBlink(false);
+    if (m_lastCursor.second >= 0)
+        damage(cellRect(m_lastCursor.first, m_lastCursor.second));
 }
 
 void TerminalView::focusOut()
@@ -420,7 +633,8 @@ void TerminalView::focusOut()
     reportFocus();
     m_cursorBlinkTimer.stop();
     m_cursorHidden = false;
-    requestPaint();
+    if (m_lastCursor.second >= 0)
+        damage(cellRect(m_lastCursor.first, m_lastCursor.second));
 }
 
 bool TerminalView::hasSelection() const
@@ -436,7 +650,6 @@ std::string TerminalView::selectedText() const
 void TerminalView::selectionChanged()
 {
     scheduleUpdate();
-    requestPaint();
 }
 
 void TerminalView::clearSelection()

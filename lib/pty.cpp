@@ -251,15 +251,17 @@ void Pty::readOutput()
         if (length < 0 && errno == EINTR)
             continue;
         if (length < 0 && errno == EAGAIN)
-            return;
+            break;
         // EIO: every slave side is closed. The exit comes through the pidfd.
         if (m_masterWatch) {
             m_loop.unwatch(m_masterWatch);
             m_masterWatch = 0;
             m_watchingWrites = false;
         }
-        return;
+        break;
     }
+    if (total > 0 && onOutputBatch)
+        onOutputBatch();
 }
 
 bool Pty::waitForExit(int milliseconds)

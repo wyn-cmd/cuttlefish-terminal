@@ -99,6 +99,7 @@ bool TerminalView::keyPress(const ui::KeyEvent& event)
     if (handleScrollKey(event))
         return true;
     m_pressedKey = event;
+    noteActivity();
     if (sendKey(event)) {
         // Typing lets the selection go, as anything but a modifier the
         // program hears does.
@@ -223,8 +224,7 @@ bool TerminalView::sendMouse(MouseInput::Action action, int button, ui::PointF p
 bool TerminalView::scroll(const ui::ScrollEvent& event)
 {
     // A tab moved to another window brings its view; the scroller ticks on that window's frames.
-    if (window() && (!m_scroller || m_scroller->window() != window()))
-        m_scroller = std::make_unique<ui::Scroller>(window(), this);
+    ensureWindowClients();
 
     // Shift keeps clicks for selecting, but the wheel always goes to a
     // program that takes the mouse.
@@ -479,6 +479,7 @@ void TerminalView::pointerPress(const ui::PointerEvent& event)
         // What the program does with the click may move the text under the selection.
         clearSelection();
         m_mousePress = true;
+        m_lastMouseCell = cellAt(event.position);
         sendMouse(MouseInput::Press, programButton(event.button), event.position, event.modifiers);
         return;
     }
@@ -514,7 +515,15 @@ void TerminalView::pointerMove(const ui::PointerEvent& event)
     if (!m_pressedLink.empty() || m_menuPress || !terminal())
         return;
     if (m_mousePress) {
-        sendMouse(MouseInput::Motion, 0, event.position, event.modifiers);
+        Terminal* term = terminal();
+        if (term->mode(GHOSTTY_MODE_MOUSE_EVENT_BUTTON) || term->mode(GHOSTTY_MODE_MOUSE_EVENT_ANY)) {
+            const bool pixelMode = term->mode(GHOSTTY_MODE_MOUSE_FORMAT_SGR_PIXELS);
+            const std::pair<int, int> cell = cellAt(event.position);
+            if (pixelMode || cell != m_lastMouseCell) {
+                m_lastMouseCell = cell;
+                sendMouse(MouseInput::Motion, 0, event.position, event.modifiers);
+            }
+        }
         return;
     }
     if (m_drag == Drag::Pending) {
@@ -548,6 +557,7 @@ void TerminalView::pointerRelease(const ui::PointerEvent& event)
     if (!terminal())
         return;
     if (m_mousePress) {
+        m_lastMouseCell = {-1, -1};
         sendMouse(MouseInput::Release, programButton(event.button), event.position, event.modifiers);
         if (m_buttons == 0)
             m_mousePress = false;
@@ -577,14 +587,23 @@ void TerminalView::hoverMove(const ui::PointerEvent& event)
     if (m_buttons != 0)
         return;
     updateLinkHover(event.position, event.modifiers);
-    if (terminal() && terminal()->tracksMouse())
-        sendMouse(MouseInput::Motion, 0, event.position, event.modifiers);
+    Terminal* term = terminal();
+    if (term && term->mode(GHOSTTY_MODE_MOUSE_EVENT_ANY)) {
+        const bool pixelMode = term->mode(GHOSTTY_MODE_MOUSE_FORMAT_SGR_PIXELS);
+        const std::pair<int, int> cell = cellAt(event.position);
+        if (pixelMode || cell != m_lastMouseCell) {
+            m_lastMouseCell = cell;
+            sendMouse(MouseInput::Motion, 0, event.position, event.modifiers);
+        }
+    }
 }
 
 void TerminalView::hoverChanged()
 {
-    if (!isHovered())
+    if (!isHovered()) {
+        m_lastMouseCell = {-1, -1};
         clearLinkHover();
+    }
 }
 
 void TerminalView::updatePointerShape()
@@ -619,7 +638,7 @@ void TerminalView::updateLinkHover(ui::PointF position, uint32_t modifiers)
         return;
     m_hoverCell = cell;
 
-    std::vector<Segment> segments;
+    std::vector<LinkSegment> segments;
     const auto [column, line] = cell;
     if (const std::string uri = terminal->hyperlinkAt(column, line); !uri.empty()) {
         int first = column;
@@ -651,19 +670,21 @@ void TerminalView::updateLinkHover(ui::PointF position, uint32_t modifiers)
         }
     }
     const bool changed = segments.size() != m_linkSegments.size() || !segments.empty() || !m_linkSegments.empty();
-    m_linkSegments = std::move(segments);
+    if (changed) {
+        damageLinkSegments(m_linkSegments);
+        m_linkSegments = std::move(segments);
+        damageLinkSegments(m_linkSegments);
+    }
     updatePointerShape();
-    if (changed)
-        requestPaint();
 }
 
 void TerminalView::clearLinkHover()
 {
     m_hoverCell = {-1, -1};
     if (!m_linkSegments.empty()) {
+        damageLinkSegments(m_linkSegments);
         m_linkSegments.clear();
         updatePointerShape();
-        requestPaint();
     }
 }
 

@@ -53,3 +53,8 @@ gtest_discover_tests(terminal-layout-tests PROPERTIES LABELS layout)
 # Throughput, measured as in the terminal's performance notes.
 add_executable(termbench termbench.cpp)
 target_link_libraries(termbench PRIVATE terminal-emulator)
+
+# The window's CPU time and wakeups under typical work.
+add_executable(viewbench viewbench.cpp ${TERMINAL_WINDOW_SOURCES})
+target_include_directories(viewbench PRIVATE ../src)
+target_link_libraries(viewbench PRIVATE terminal-display)

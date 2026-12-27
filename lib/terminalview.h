@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -36,11 +37,14 @@ public:
 
     void setSession(Session* session);
     Session* session() const { return m_session; }
+    void setTabVisible(bool visible);
 
     void setColorScheme(const std::string& name);
     void setTerminalFont(const std::string& family, double pointSize);
     void setBlinkingCursor(bool blinking);
     bool isCursorBlinking() const { return m_cursorBlinkTimer.isActive(); }
+    // How long without typing or output until the cursor stays solid.
+    void setCursorIdleLimit(std::chrono::milliseconds limit) { m_cursorIdleLimit = limit; }
     bool isTextBlinking() const { return m_textBlinkTimer.isActive(); }
     // 0 block, 1 underline, 2 I-beam.
     void setCursorShape(int shape);
@@ -136,8 +140,13 @@ private:
     // The viewport cell under a point of the view.
     std::pair<int, int> cellAt(cutefish::ui::PointF point) const;
     cutefish::ui::RectF rowRect(int line, int count = 1) const;
+    cutefish::ui::RectF cellRect(int column, int line) const;
+    cutefish::ui::RectF gridClipRect() const;
+    void damage(const cutefish::ui::RectF& rect);
     // At the window's scale, or another a frame is drawn at.
     void updateGeometry(double scale = 0);
+    void ensureWindowClients();
+    void requestFrameSync();
 
     // terminalviewpaint.cpp
     void scheduleUpdate();
@@ -162,13 +171,27 @@ private:
     void autoscroll();
     GhosttyGridRef refAt(cutefish::ui::PointF position, bool* ok) const;
 
+    // The link under the pointer, underlined while it is over it.
+    struct LinkSegment
+    {
+        int line;
+        int column;
+        int length;
+    };
+
     void scrollLines(int lines);
     void scrollChanged(bool byOutput = false);
     void syncScroll();
     void setScrollOffset(double offset);
     void applyCursorStyle();
-    void restartCursorBlink();
+    bool shouldBlinkCursor() const;
+    void noteActivity();
+    void updateCursorBlinkTimer();
+    void restartCursorBlink(bool paintNow = true);
     void blinkCursor();
+    bool hasBlinkingText() const;
+    void updateTextBlinkTimer();
+    void damageLinkSegments(const std::vector<LinkSegment>& segments);
     void selectionChanged();
     void sendPaste(const std::string& text, bool typed);
     bool showsLinks(uint32_t modifiers) const;
@@ -178,10 +201,14 @@ private:
     bool hasKeyboard() const;
     void reportFocus();
 
+    class FrameSync;
+
     Session* m_session = nullptr;
     std::vector<cutefish::base::Subscription> m_sessionConnections;
 
     std::string m_colorScheme;
+    bool m_colorSchemeApplied = false;
+    Session* m_colorSchemeSession = nullptr;
     cutefish::ui::Color m_background;
     cutefish::ui::Color m_foreground;
     double m_opacity = 1;
@@ -194,6 +221,8 @@ private:
     std::pair<int, bool> m_appliedCursorStyle{-1, false};
     // Whether the cursor blinks now, by the settings or the program.
     bool m_cursorBlinks = false;
+    bool m_cursorVisible = false;
+    GhosttyCursorStyle m_lastCursorStyle = GHOSTTY_CURSOR_STYLE_BLOCK;
 
     int m_columns = 1;
     int m_lines = 1;
@@ -201,10 +230,30 @@ private:
     GhosttyRenderState m_state = nullptr;
     GhosttyRenderStateRowIterator m_rows = nullptr;
     GhosttyRenderStateRowCells m_cells = nullptr;
+    bool m_tabVisible = true;
     bool m_updatePending = false;
+    bool m_updatingRenderState = false;
+    bool m_deferredUpdate = false;
+    bool m_framePending = false;
     bool m_held = false;
     cutefish::base::Timer m_holdTimeout;
+    std::unique_ptr<FrameSync> m_frameSync;
     std::pair<int, int> m_lastCursor{-1, -1};
+
+    // Reusable scratch buffers for paintRows(), avoiding per-frame allocations.
+    struct PaintGlyph
+    {
+        size_t textOffset;
+        size_t textLength;
+        int style;
+        cutefish::ui::Color color;
+        int x;
+        int baseline;
+    };
+    std::vector<char32_t> m_paintCodepoints;
+    std::vector<PaintGlyph> m_paintGlyphs;
+    std::vector<std::pair<cutefish::base::Rect, cutefish::ui::Color>> m_paintOver;
+    std::vector<cutefish::ui::GlyphCluster> m_paintRun;
 
     // The scrollback position and the touchpad's offset within a line,
     // logical pixels, negative or past a line at the ends' stretch.
@@ -221,10 +270,15 @@ private:
     // The cursor's blink: hidden in the off half.
     cutefish::base::Timer m_cursorBlinkTimer;
     bool m_cursorHidden = false;
-    // Text with the blink attribute.
+    // Without activity for a while the cursor stays drawn and nothing wakes
+    // the process until there is some again.
+    std::chrono::milliseconds m_cursorIdleLimit{std::chrono::seconds(10)};
+    std::chrono::steady_clock::time_point m_lastActivity = std::chrono::steady_clock::now();
+    bool m_cursorIdle = false;
+    // Text with the blink attribute, tracked per viewport row.
     cutefish::base::Timer m_textBlinkTimer;
     bool m_textHidden = false;
-    bool m_hasBlinkingText = false;
+    std::vector<uint8_t> m_blinkingRows;
 
     bool m_reportedFocus = false;
     // The last key pressed and not yet released.
@@ -252,17 +306,11 @@ private:
     Drag m_drag = Drag::None;
     cutefish::ui::PointF m_dragStart;
 
-    // The link under the pointer, underlined while it is over it.
-    struct Segment
-    {
-        int line;
-        int column;
-        int length;
-    };
-    std::vector<Segment> m_linkSegments;
+    std::vector<LinkSegment> m_linkSegments;
     cutefish::ui::Color m_linkColor;
     bool m_tracksMouse = false;
     std::pair<int, int> m_hoverCell{-1, -1};
+    std::pair<int, int> m_lastMouseCell{-1, -1};
 
     std::unique_ptr<Search> m_search;
 

@@ -58,6 +58,11 @@ struct CodeDeleter
     void operator()(pcre2_code* code) const { pcre2_code_free(code); }
 };
 
+struct MatchDataDeleter
+{
+    void operator()(pcre2_match_data* data) const { pcre2_match_data_free(data); }
+};
+
 static const pcre2_code* linkRegex()
 {
     static const std::unique_ptr<pcre2_code, CodeDeleter> code = [] {
@@ -65,9 +70,11 @@ static const pcre2_code* linkRegex()
         PCRE2_SIZE offset = 0;
         const std::string& pattern = linkPattern();
         // \w and the classes match letters of any script, as the pattern expects.
-        return std::unique_ptr<pcre2_code, CodeDeleter>(
-                pcre2_compile(reinterpret_cast<PCRE2_SPTR>(pattern.data()), pattern.size(),
-                              PCRE2_UTF | PCRE2_UCP | PCRE2_MATCH_INVALID_UTF, &error, &offset, nullptr));
+        pcre2_code* compiled = pcre2_compile(reinterpret_cast<PCRE2_SPTR>(pattern.data()), pattern.size(),
+                                             PCRE2_UTF | PCRE2_UCP | PCRE2_MATCH_INVALID_UTF, &error, &offset, nullptr);
+        if (compiled)
+            pcre2_jit_compile(compiled, PCRE2_JIT_COMPLETE);
+        return std::unique_ptr<pcre2_code, CodeDeleter>(compiled);
     }();
     return code.get();
 }
@@ -78,12 +85,15 @@ std::vector<std::pair<size_t, size_t>> linkMatches(std::string_view text)
     const pcre2_code* code = linkRegex();
     if (!code)
         return matches;
-    pcre2_match_data* data = pcre2_match_data_create_from_pattern(code, nullptr);
+    thread_local const std::unique_ptr<pcre2_match_data, MatchDataDeleter> data(
+            pcre2_match_data_create_from_pattern(code, nullptr));
+    if (!data)
+        return matches;
     const auto subject = reinterpret_cast<PCRE2_SPTR>(text.data());
     size_t start = 0;
     while (start <= text.size()
-           && pcre2_match(code, subject, text.size(), start, 0, data, nullptr) > 0) {
-        const PCRE2_SIZE* ovector = pcre2_get_ovector_pointer(data);
+           && pcre2_match(code, subject, text.size(), start, 0, data.get(), nullptr) > 0) {
+        const PCRE2_SIZE* ovector = pcre2_get_ovector_pointer(data.get());
         if (ovector[1] == ovector[0]) {
             ++start;
             continue;
@@ -91,7 +101,6 @@ std::vector<std::pair<size_t, size_t>> linkMatches(std::string_view text)
         matches.emplace_back(ovector[0], ovector[1]);
         start = ovector[1];
     }
-    pcre2_match_data_free(data);
     return matches;
 }
 
