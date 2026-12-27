@@ -1,0 +1,21 @@
+Source: cuttlefish-terminal
+Section: x11
+Priority: optional
+Maintainer: wyn-cmd <wyn-cmd@users.noreply.github.com>
+Build-Depends: debhelper-compat (= 13),
+               cmake,
+               ninja-build,
+               pkg-config,
+               libpcre2-dev,
+               libxkbcommon-dev,
+               cutefish-toolkit-dev,
+               cutefish-ghostty-vt-dev
+Standards-Version: 4.7.0
+Homepage: https://github.com/wyn-cmd/cuttlefish-terminal
+
+Package: cuttlefish-terminal
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}, curl
+Description: Terminal emulator for Cutefish focused on battery life and performance
+ Cuttlefish Terminal is a fork of cutefish-terminal that reduces idle wakeups,
+ CPU usage, and GPU work while staying responsive for typing and scrolling.
