@@ -615,7 +615,7 @@ void TerminalWindow::showPage(int index)
     for (int i = 0; i < tabCount(); ++i) {
         const bool visible = i == index;
         m_pages[size_t(i)]->setVisible(visible);
-        m_pages[size_t(i)]->terminal()->setTabVisible(visible);
+        m_pages[size_t(i)]->setTabVisible(visible);
     }
     if (TerminalPage* page = currentPage())
         page->focusTerminal();
@@ -762,8 +762,13 @@ void TerminalWindow::closeTab(int index)
 void TerminalWindow::confirmClose(const std::vector<TerminalPage*>& pages, std::function<void()> action)
 {
     const bool active = std::any_of(pages.begin(), pages.end(),
-                                    [](TerminalPage* page) { return page->session().needsConfirmClose(); });
-    if (!active) {
+                                    [](TerminalPage* page) { return page->needsConfirmClose(); });
+    confirmRunning(active, std::move(action));
+}
+
+void TerminalWindow::confirmRunning(bool running, std::function<void()> action)
+{
+    if (!running) {
         action();
         return;
     }
@@ -799,6 +804,41 @@ void TerminalWindow::closeProtection(int index)
 void TerminalWindow::closeCurrentTab()
 {
     closeProtection(m_currentIndex);
+}
+
+void TerminalWindow::closeCurrentPane()
+{
+    TerminalPage* page = currentPage();
+    if (!page || page->panes().size() < 2) {
+        closeCurrentTab();
+        return;
+    }
+    // Later, not from inside the pane's own key or menu handler.
+    TerminalPane* pane = page->activePane();
+    confirmRunning(pane->session().needsConfirmClose(), [this, page, pane] {
+        cutefish::base::EventLoop::current()->post([alive = std::weak_ptr<bool>(m_alive), this, page, pane] {
+            if (alive.lock() && indexOfPage(page) >= 0 && page->hasPane(pane))
+                page->closePane(pane);
+        });
+    });
+}
+
+void TerminalWindow::splitCurrentPane(bool sideBySide)
+{
+    if (TerminalPage* page = currentPage())
+        page->split(sideBySide);
+}
+
+void TerminalWindow::toggleMaximizedPane()
+{
+    if (TerminalPage* page = currentPage())
+        page->toggleMaximized();
+}
+
+bool TerminalWindow::focusPaneTowards(int dx, int dy)
+{
+    TerminalPage* page = currentPage();
+    return page && page->focusTowards(dx, dy);
 }
 
 void TerminalWindow::closeOtherTabs(int index)
@@ -868,7 +908,7 @@ void TerminalWindow::close()
 {
     if (!m_quitting) {
         if (std::any_of(m_pages.begin(), m_pages.end(),
-                        [](TerminalPage* page) { return page->session().needsConfirmClose(); })) {
+                        [](TerminalPage* page) { return page->needsConfirmClose(); })) {
             confirmClose(m_pages, [this] {
                 m_quitting = true;
                 close();
@@ -948,7 +988,6 @@ void TerminalWindow::buildMainMenu()
     });
     shell->addSeparator();
     const size_t closeTab = shell->addItem(tr("Close Tab"), [this] { closeCurrentTab(); });
-    shell->setItemKeyEquivalent(closeTab, "w", ctrlShift);
     const size_t closeOthers = shell->addItem(tr("Close Other Tabs"), [this] { closeOtherTabs(m_currentIndex); });
     const size_t closeWindow = shell->addItem(tr("Close Window"), [this] { close(); });
     shell->setItemKeyEquivalent(closeWindow, "q", ctrlShift);
@@ -1000,6 +1039,13 @@ void TerminalWindow::buildMainMenu()
     };
 
     Menu* view = m_mainMenu->addSubmenu(tr("View"));
+    const size_t splitBeside = view->addItem(tr("Split Left and Right"), [this] { splitCurrentPane(true); });
+    view->setItemKeyEquivalent(splitBeside, "e", ctrlShift);
+    const size_t splitBelow = view->addItem(tr("Split Top and Bottom"), [this] { splitCurrentPane(false); });
+    view->setItemKeyEquivalent(splitBelow, "o", ctrlShift);
+    const size_t maximizePane = view->addItem(tr("Maximize Terminal"), [this] { toggleMaximizedPane(); });
+    view->setItemKeyEquivalent(maximizePane, "x", ctrlShift);
+    view->addSeparator();
     const size_t bigger = view->addItem(tr("Bigger"), [this] { zoom(1); });
     view->setItemKeyEquivalent(bigger, "=", cutefish::ui::ControlModifier);
     const size_t smaller = view->addItem(tr("Smaller"), [this] { zoom(-1); });
@@ -1009,7 +1055,10 @@ void TerminalWindow::buildMainMenu()
     view->addSeparator();
     const size_t fullScreen = view->addItem(tr("Enter Full Screen"), [this] { toggleFullScreen(); });
     view->setItemKeyEquivalent(fullScreen, "F11", 0);
-    view->onAboutToShow = [this, view, fullScreen] {
+    view->onAboutToShow = [this, view, fullScreen, maximizePane] {
+        TerminalPage* page = currentPage();
+        view->setItemEnabled(maximizePane, page && page->panes().size() > 1);
+        view->setItemText(maximizePane, page && page->isMaximized() ? tr("Restore Split") : tr("Maximize Terminal"));
         view->setItemText(fullScreen, isFullScreen() ? tr("Exit Full Screen") : tr("Enter Full Screen"));
     };
 

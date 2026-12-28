@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(cuttlefish-terminal VERSION 0.7.3 LANGUAGES CXX)
+project(cuttlefish-terminal VERSION 0.8.0 LANGUAGES CXX)
 
 # Without a build type nothing would be optimised.
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
@@ -24,6 +24,7 @@ add_executable(${PROJECT_NAME}
     src/processhelper.cpp
     src/settingsdialog.cpp
     src/terminalpage.cpp
+    src/terminalpane.cpp
     src/terminalsettings.cpp
     src/terminalwindow.cpp
     src/terminalwindowdialogs.cpp

@@ -83,6 +83,8 @@ public:
 
     // Hidden tabs defer foreground/title checks until shown again.
     void setActive(bool active);
+    // The window is not on screen: titles are looked at less often.
+    void setRelaxed(bool relaxed);
 
     cutefish::base::Signal<> finished;
     cutefish::base::Signal<> titleChanged;
@@ -120,6 +122,7 @@ private:
     bool m_closing = false;
     bool m_destroying = false;
     bool m_active = true;
+    bool m_relaxed = false;
     bool m_titleDeferred = false;
     bool m_foregroundDeferred = false;
     cutefish::base::Timer m_foregroundCheck;

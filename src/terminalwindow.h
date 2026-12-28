@@ -76,6 +76,11 @@ public:
     void insertTab(std::unique_ptr<TerminalPage> page, int index);
     std::unique_ptr<TerminalPage> takeTab(int index);
     void closeCurrentTab();
+    // The active terminal of the current tab, or the tab with its last one.
+    void closeCurrentPane();
+    void splitCurrentPane(bool sideBySide);
+    void toggleMaximizedPane();
+    bool focusPaneTowards(int dx, int dy);
     void closeTab(int index);
     void closeOtherTabs(int index);
     void selectTab(int index);
@@ -113,6 +118,7 @@ private:
     void updateTitle();
     void updatePageTitle(TerminalPage* page);
     void confirmClose(const std::vector<TerminalPage*>& pages, std::function<void()> action);
+    void confirmRunning(bool running, std::function<void()> action);
     void showExitPrompt();
     void openLinkNow(const std::string& url);
     void showLinkConfirm();

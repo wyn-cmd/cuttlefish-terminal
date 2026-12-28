@@ -37,6 +37,7 @@ private:
     int m_light = 0;
     std::array<Shape, kGlyphCount> m_cache;
     std::array<bool, kGlyphCount> m_cached{};
+    Shape m_wideShape;
 };
 
 }

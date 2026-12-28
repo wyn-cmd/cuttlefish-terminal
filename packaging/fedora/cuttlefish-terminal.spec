@@ -1,4 +1,4 @@
-%{!?pkg_version:%global pkg_version 0.7.3}
+%{!?pkg_version:%global pkg_version 0.8.0}
 
 Name:           cuttlefish-terminal
 Version:        %{pkg_version}
@@ -42,6 +42,12 @@ CPU usage, and GPU work while staying responsive for typing and scrolling.
 %{_datadir}/locale/*/LC_MESSAGES/cuttlefish-terminal.mo
 
 %changelog
+* Mon Dec 28 2026 wyn-cmd <wyn-cmd@users.noreply.github.com> - 0.8.0-1
+- Add split panes with resizing, maximization, and keyboard focus navigation.
+- Cap output frame rate and repaint only cells whose appearance changed.
+- Defer input method cursor updates and relax title polling while hidden.
+- Keep narrow box-drawing cache intact when drawing wide characters.
+
 * Mon Dec 28 2026 wyn-cmd <wyn-cmd@users.noreply.github.com> - 0.7.3-1
 - Show the app version in the About dialog.
 - Defer render updates while the window is hidden and cache tab titles to cut /proc reads.

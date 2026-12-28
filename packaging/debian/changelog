@@ -1,3 +1,12 @@
+cuttlefish-terminal (0.8.0-1) unstable; urgency=medium
+
+  * Add split panes with resizing, maximization, and keyboard focus navigation.
+  * Cap output frame rate and repaint only cells whose appearance changed.
+  * Defer input method cursor updates and relax title polling while hidden.
+  * Keep narrow box-drawing cache intact when drawing wide characters.
+
+ -- wyn-cmd <wyn-cmd@users.noreply.github.com>  Mon, 28 Dec 2026 11:32:00 +0800
+
 cuttlefish-terminal (0.7.3-1) unstable; urgency=medium
 
   * Show the app version in the About dialog.

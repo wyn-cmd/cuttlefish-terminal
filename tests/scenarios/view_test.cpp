@@ -62,7 +62,11 @@ TEST(ViewTest, WheelAndShiftPageUpScrollTheHistory)
     ui::TestDriver& driver = scenario.open(printer(scenario, lines));
     ASSERT_TRUE(waitFor([&] { return shows(driver, "line 199"); }));
     term::TerminalView* view = shownTab(driver)->terminal();
-    ASSERT_TRUE(waitFor([&] { return view->scrollbarMaximum() > 100; }));
+    // The view takes output in a little later than the terminal.
+    ASSERT_TRUE(waitFor([&] {
+        const term::Terminal::Scrollbar bar = shownTab(driver)->session().terminal().scrollbar();
+        return view->scrollbarMaximum() > 100 && view->scrollbarMaximum() == int(bar.total - bar.length);
+    }));
     const int bottom = view->scrollbarMaximum();
     EXPECT_EQ(view->scrollbarValue(), bottom);
 

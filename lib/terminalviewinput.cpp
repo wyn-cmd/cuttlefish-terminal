@@ -100,6 +100,7 @@ bool TerminalView::keyPress(const ui::KeyEvent& event)
         return true;
     m_pressedKey = event;
     noteActivity();
+    noteInput();
     if (sendKey(event)) {
         // Typing lets the selection go, as anything but a modifier the
         // program hears does.
@@ -188,6 +189,15 @@ ui::TextInputState TerminalView::textInputState() const
 
 void TerminalView::textInput(const ui::TextInputEvent& event)
 {
+    // The input method answers each report of where the cursor is, mostly with
+    // nothing: that is not the user typing, and changes nothing on screen.
+    if (event.commit.empty() && event.preedit.empty() && m_preedit.empty())
+        return;
+    noteInput();
+    if (m_textInputLater.isActive()) {
+        m_textInputLater.stop();
+        updateTextInput();
+    }
     if (!event.commit.empty() || !event.preedit.empty() || !m_preedit.empty())
         clearSelection();
     if (Terminal* terminal = this->terminal(); terminal && !event.commit.empty()) {
@@ -209,6 +219,9 @@ bool TerminalView::sendMouse(MouseInput::Action action, int button, ui::PointF p
     Terminal* terminal = this->terminal();
     if (!terminal)
         return false;
+    // Moving over a program that hears of it is not yet working it.
+    if (action != MouseInput::Motion || m_buttons != 0)
+        noteInput();
     const CellMetrics& cell = m_font.metrics();
     const double s = m_font.scale();
     MouseInput mouse;
@@ -225,6 +238,7 @@ bool TerminalView::scroll(const ui::ScrollEvent& event)
 {
     // A tab moved to another window brings its view; the scroller ticks on that window's frames.
     ensureWindowClients();
+    noteInput();
 
     // Shift keeps clicks for selecting, but the wheel always goes to a
     // program that takes the mouse.

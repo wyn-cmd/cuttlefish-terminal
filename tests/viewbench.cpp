@@ -78,6 +78,8 @@ int main(int argc, char** argv)
     ui::TestInput::setKeyboardFocus(surface, true);
     TerminalPage* page = window->currentPage();
     page->setCustomTitle("viewbench");
+    // Frames come faster than on screen here, and each is to show its output.
+    page->terminal()->setOutputIntervals({}, {});
     base::EventLoop& loop = *base::EventLoop::current();
     uint64_t now = 1'000'000'000;
     const auto frame = [&] { ui::TestInput::presentFrame(surface, now += 16'666'667); };

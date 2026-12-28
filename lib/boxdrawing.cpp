@@ -280,22 +280,9 @@ static void drawBlock(Mask& mask, BoxDrawing::Shape& shape, const Strokes& s, ch
     }
 }
 
-const BoxDrawing::Shape& BoxDrawing::shape(char32_t character, int width, int height, int light)
+static BoxDrawing::Shape buildShape(char32_t character, int width, int height, int light)
 {
-    width = std::max(1, width);
-    height = std::max(1, height);
-    light = std::max(1, light);
-    if (width != m_width || height != m_height || light != m_light) {
-        m_width = width;
-        m_height = height;
-        m_light = light;
-        m_cached.fill(false);
-    }
-    const size_t slot = size_t(character - 0x2500);
-    if (m_cached[slot])
-        return m_cache[slot];
-
-    Shape shape;
+    BoxDrawing::Shape shape;
     Mask mask(width, height);
     const Strokes strokes{width, height, light};
     if (character >= 0x2580) {
@@ -314,7 +301,30 @@ const BoxDrawing::Shape& BoxDrawing::shape(char32_t character, int width, int he
         drawDiagonals(mask, strokes, character != 0x2572, character != 0x2571);
     }
     shape.rects = mask.rects();
-    m_cache[slot] = std::move(shape);
+    return shape;
+}
+
+const BoxDrawing::Shape& BoxDrawing::shape(char32_t character, int width, int height, int light)
+{
+    width = std::max(1, width);
+    height = std::max(1, height);
+    light = std::max(1, light);
+    // Keep the narrow-cell cache intact when a wide box-drawing cell is drawn.
+    if (m_width > 0 && width == m_width * 2 && height == m_height && light == m_light) {
+        m_wideShape = buildShape(character, width, height, light);
+        return m_wideShape;
+    }
+    if (width != m_width || height != m_height || light != m_light) {
+        m_width = width;
+        m_height = height;
+        m_light = light;
+        m_cached.fill(false);
+    }
+    const size_t slot = size_t(character - 0x2500);
+    if (m_cached[slot])
+        return m_cache[slot];
+
+    m_cache[slot] = buildShape(character, width, height, light);
     m_cached[slot] = true;
     return m_cache[slot];
 }
