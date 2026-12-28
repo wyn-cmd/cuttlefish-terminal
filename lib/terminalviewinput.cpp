@@ -683,8 +683,7 @@ void TerminalView::updateLinkHover(ui::PointF position, uint32_t modifiers)
             break;
         }
     }
-    const bool changed = segments.size() != m_linkSegments.size() || !segments.empty() || !m_linkSegments.empty();
-    if (changed) {
+    if (segments != m_linkSegments) {
         damageLinkSegments(m_linkSegments);
         m_linkSegments = std::move(segments);
         damageLinkSegments(m_linkSegments);

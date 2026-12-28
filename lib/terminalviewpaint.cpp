@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 #include "base/event_loop.h"
 #include "ui/painter.h"
@@ -29,24 +30,17 @@ void TerminalView::scheduleOutputUpdate()
         return;
     }
     // Held output draws nothing; the end of the hold comes with output too.
-    if (m_held || m_outputLater.isActive())
+    if (m_held || m_outputPacer->isWaiting(this))
         return;
-    const auto interval = window() && window()->isActive() ? m_activeOutputInterval : m_inactiveOutputInterval;
-    const auto since = std::chrono::duration_cast<std::chrono::milliseconds>(now - m_lastOutputUpdate);
-    // The first output after a quiet spell does not wait.
-    if (since >= interval) {
-        m_lastOutputUpdate = now;
-        scheduleUpdate();
-    } else
-        m_outputLater.start(interval - since);
+    m_outputPacer->request(this, window() && window()->isActive() ? m_activeOutputInterval : m_inactiveOutputInterval);
 }
 
 // The user did something: what waits is drawn now, and what answers it too.
 void TerminalView::noteInput()
 {
     m_lastInput = std::chrono::steady_clock::now();
-    if (m_outputLater.isActive()) {
-        m_outputLater.stop();
+    if (m_outputPacer->isWaiting(this)) {
+        m_outputPacer->cancel(this);
         scheduleUpdate();
     }
 }
@@ -108,7 +102,7 @@ void TerminalView::updateRenderState()
 {
     m_updatePending = false;
     m_deferredUpdate = false;
-    m_outputLater.stop();
+    m_outputPacer->cancel(this);
     Terminal* terminal = this->terminal();
     if (!terminal)
         return;
@@ -181,9 +175,10 @@ bool TerminalView::damageChangedColors()
     GhosttyRenderStateColors colors = GHOSTTY_INIT_SIZED(GhosttyRenderStateColors);
     ghostty_render_state_get(m_state, GHOSTTY_RENDER_STATE_DATA_COLORS, &colors);
     const auto same = [](GhosttyColorRgb a, GhosttyColorRgb b) { return a.r == b.r && a.g == b.g && a.b == b.b; };
+    static_assert(sizeof(GhosttyColorRgb) == 3);
     if (same(colors.foreground, m_lastColors.foreground) && same(colors.background, m_lastColors.background)
         && colors.cursor_has_value == m_lastColors.cursor_has_value && same(colors.cursor, m_lastColors.cursor)
-        && std::equal(std::begin(colors.palette), std::end(colors.palette), std::begin(m_lastColors.palette), same))
+        && std::memcmp(colors.palette, m_lastColors.palette, sizeof(colors.palette)) == 0)
         return false;
     m_lastColors = colors;
     requestPaint();
@@ -261,7 +256,7 @@ bool TerminalView::damageChangedCells(bool everyRow)
                 signature = mix(1, uint64_t(raw));
                 bool styled = false;
                 if (rowStyled)
-                    ghostty_render_state_row_cells_get(m_cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_HAS_STYLING, &styled);
+                    ghostty_cell_get(raw, GHOSTTY_CELL_DATA_HAS_STYLING, &styled);
                 if (styled) {
                     // The cell names its style by a number that can come to mean another.
                     GhosttyStyle style{};
@@ -281,12 +276,16 @@ bool TerminalView::damageChangedCells(bool everyRow)
                     mixColor(style.underline_color);
                 }
                 if (rowHasGrapheme) {
-                    uint32_t codepoints[16];
-                    GhosttyCodepointBuffer graphemes{codepoints, 16, 0};
-                    ghostty_render_state_row_cells_get(m_cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_BUF,
-                                                       &graphemes);
-                    for (size_t i = 0; i < std::min<size_t>(graphemes.len, 16); ++i)
-                        signature = mix(signature, codepoints[i]);
+                    GhosttyCellContentTag contentTag = GHOSTTY_CELL_CONTENT_CODEPOINT;
+                    ghostty_cell_get(raw, GHOSTTY_CELL_DATA_CONTENT_TAG, &contentTag);
+                    if (contentTag == GHOSTTY_CELL_CONTENT_CODEPOINT_GRAPHEME) {
+                        uint32_t codepoints[16];
+                        GhosttyCodepointBuffer graphemes{codepoints, 16, 0};
+                        ghostty_render_state_row_cells_get(m_cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_BUF,
+                                                           &graphemes);
+                        for (size_t i = 0; i < std::min<size_t>(graphemes.len, 16); ++i)
+                            signature = mix(signature, codepoints[i]);
+                    }
                 }
                 if (hasSelection && column >= selection.start_x && column <= selection.end_x)
                     signature = mix(signature, 2);
@@ -535,7 +534,7 @@ void TerminalView::paintRows(ui::Painter& painter)
 
             bool styled = false;
             if (rowStyled)
-                ghostty_render_state_row_cells_get(m_cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_HAS_STYLING, &styled);
+                ghostty_cell_get(raw, GHOSTTY_CELL_DATA_HAS_STYLING, &styled);
 
             const bool selected = hasSelection && column >= selection.start_x && column <= selection.end_x;
             const bool isCursor = cursorOnRow && column == cursor.viewport_x;
@@ -721,12 +720,8 @@ void TerminalView::paintRows(ui::Painter& painter)
                                   [](const PaintGlyph& a, const PaintGlyph& b) {
                                       if (a.style != b.style)
                                           return a.style < b.style;
-                                      const uint32_t ka = (uint32_t(a.color.a) << 24)
-                                              | (uint32_t(a.color.r) << 16) | (uint32_t(a.color.g) << 8)
-                                              | uint32_t(a.color.b);
-                                      const uint32_t kb = (uint32_t(b.color.a) << 24)
-                                              | (uint32_t(b.color.r) << 16) | (uint32_t(b.color.g) << 8)
-                                              | uint32_t(b.color.b);
+                                      const uint32_t ka = a.color.argb();
+                                      const uint32_t kb = b.color.argb();
                                       if (ka != kb)
                                           return ka < kb;
                                       return a.x < b.x;
@@ -806,24 +801,19 @@ void TerminalView::paintPreedit(ui::Painter& painter)
         return;
     const CellMetrics& cell = m_font.metrics();
     const int top = gridTop() - int(std::lround(m_scrollOffset * m_font.scale())) + m_lastCursor.second * cell.height;
-    int x = gridLeft() + m_lastCursor.first * cell.width;
-    std::vector<std::u32string> texts;
-    std::vector<int> positions;
+    const int start = gridLeft() + m_lastCursor.first * cell.width;
+    int x = start;
+    m_paintRun.clear();
     for (size_t i = 0; i < m_preedit.size();) {
-        std::u32string cluster(1, m_preedit[i]);
+        const size_t begin = i;
         const int width = std::max<int>(1, ghostty_unicode_codepoint_width(uint32_t(m_preedit[i])));
         for (++i; i < m_preedit.size() && ghostty_unicode_codepoint_width(uint32_t(m_preedit[i])) == 0; ++i)
-            cluster.push_back(m_preedit[i]);
-        texts.push_back(std::move(cluster));
-        positions.push_back(x);
+            ;
+        m_paintRun.push_back({std::u32string_view(m_preedit.data() + begin, i - begin), double(x)});
         x += width * cell.width;
     }
-    const int start = gridLeft() + m_lastCursor.first * cell.width;
     fillDevice(painter, Rect(start, top, x - start, cell.height), m_background);
-    std::vector<ui::GlyphCluster> run;
-    for (size_t i = 0; i < texts.size(); ++i)
-        run.push_back({texts[i], double(positions[i])});
-    m_font.draw(painter, CellFont::Regular, m_foreground, top + cell.baseline, run);
+    m_font.draw(painter, CellFont::Regular, m_foreground, top + cell.baseline, m_paintRun);
     fillDevice(painter, Rect(start, top + cell.baseline + cell.underline, x - start, cell.lineWidth), m_foreground);
 }
 

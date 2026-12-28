@@ -336,6 +336,38 @@ TEST_F(WindowTest, OutputIsCappedUntilTheUserTypes)
     EXPECT_EQ(show("f"), U"abcdef");
 }
 
+// Views that share a pacer draw what waits together, not a frame for each.
+TEST_F(WindowTest, ViewsSharingAPacerDrawOutputTogether)
+{
+    term::Session sessions[2];
+    term::TerminalView views[2];
+    const auto pacer = std::make_shared<term::OutputPacer>();
+    for (int i = 0; i < 2; ++i) {
+        views[i].setSession(&sessions[i]);
+        views[i].setOutputPacer(pacer);
+        views[i].setGeometry({0, 0, 400, 200});
+        views[i].setOutputIntervals(std::chrono::milliseconds(300), std::chrono::milliseconds(300));
+    }
+    base::EventLoop::current()->dispatch();
+    const auto show = [&](int i, const char* text) {
+        sessions[i].terminal().write(text);
+        sessions[i].outputReceived();
+        base::EventLoop::current()->dispatch();
+    };
+    show(0, "a");
+    EXPECT_EQ(views[0].drawnText(0), U"a");
+    // The other's first output waits for the frame after the one just drawn.
+    show(1, "x");
+    show(0, "b");
+    EXPECT_EQ(views[0].drawnText(0), U"a");
+    EXPECT_EQ(views[1].drawnText(0), U"");
+    EXPECT_TRUE(waitFor([&] { return !pacer->isWaiting(&views[0]); }));
+    EXPECT_FALSE(pacer->isWaiting(&views[1]));
+    base::EventLoop::current()->dispatch();
+    EXPECT_EQ(views[0].drawnText(0), U"ab");
+    EXPECT_EQ(views[1].drawnText(0), U"x");
+}
+
 // The input method answers every report of the cursor's place, mostly with
 // nothing, which is not the user typing.
 TEST_F(WindowTest, EmptyInputMethodEventsKeepTheCap)
@@ -411,6 +443,7 @@ TEST_F(WindowTest, PanesSplitResizeAndClose)
     EXPECT_TRUE(right->terminal()->hasFocus());
     EXPECT_NEAR(left->geometry().width, right->geometry().width, 1);
     EXPECT_EQ(left->geometry().height, right->geometry().height);
+    EXPECT_EQ(left->terminal()->outputPacer(), right->terminal()->outputPacer());
 
     ui::TestInput::typeKey(surface, 'o', ctrlShift);
     settle();
