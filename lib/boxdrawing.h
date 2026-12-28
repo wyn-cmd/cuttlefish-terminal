@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 #include "base/geometry.h"
@@ -32,12 +33,19 @@ public:
     const Shape& shape(char32_t character, int width, int height, int light);
 
 private:
-    int m_width = 0;
-    int m_height = 0;
-    int m_light = 0;
-    std::array<Shape, kGlyphCount> m_cache;
-    std::array<bool, kGlyphCount> m_cached{};
-    Shape m_wideShape;
+    struct Cache
+    {
+        int width = 0;
+        int height = 0;
+        int light = 0;
+        std::array<Shape, kGlyphCount> shapes;
+        std::array<bool, kGlyphCount> cached{};
+    };
+
+    const Shape& lookup(Cache& cache, char32_t character, int width, int height, int light);
+
+    Cache m_narrowCache;
+    std::unique_ptr<Cache> m_wideCache;
 };
 
 }

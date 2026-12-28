@@ -44,6 +44,7 @@ public:
     void applySettings();
     void retranslate();
     void setTabVisible(bool visible);
+    void setWindowActive(bool active);
     void startShell();
     void openFind() { m_active->openFind(); }
     void focusTerminal() { m_active->focusTerminal(); }
@@ -90,6 +91,7 @@ private:
     void activate(TerminalPane* pane);
     void updateFrames();
     void updateVisibility();
+    void damagePaneBorder(const TerminalPane* pane);
 
     TerminalWindow* m_window;
     std::string m_customTitle;

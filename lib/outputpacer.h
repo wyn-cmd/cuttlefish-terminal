@@ -25,6 +25,9 @@ public:
     bool isWaiting(const TerminalView* view) const;
     // The view draws by itself, or not at all.
     void cancel(const TerminalView* view);
+    // Pushes an already-waiting timer out to the new interval (e.g. when the
+    // window loses focus) without shortening it.
+    void delay(std::chrono::milliseconds interval);
 
 private:
     void release();

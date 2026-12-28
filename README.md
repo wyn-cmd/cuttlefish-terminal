@@ -13,7 +13,7 @@ Ctrl+Shift+E puts a terminal beside the active one and Ctrl+Shift+O one below it
 ## What differs from cutefish-terminal
 
 - **An idle window sleeps.** After 10 seconds without typing or output the cursor stays solid and its timer stops, and the next key or output starts it again. Blinking text keeps its own timer while it is on screen.
-- **Output is drawn 20 times a second at most**, and 5 times in a window that is not active, since interactive programs redraw spinners far more often than anyone reads them. The terminals of a split share the cap and draw in the same frames. For half a second after a key, click or scroll there is no cap in the terminal used.
+- **Output is drawn 20 times a second at most**, and 5 times in a window that is not active, since interactive programs redraw spinners far more often than anyone reads them. The terminals of a split share the cap and draw in the same frames. For 120 ms after a key, click or scroll there is no cap in the terminal used.
 - **Streamed text draws once.** The input method hears where the cursor is once it rests, and its empty answers no longer repaint the whole window.
 - **Hidden tabs draw nothing.** They read their programs' output, and catch up when shown.
 - **Smaller repaints.** Only cells that look different are drawn again, however much of the screen a program writes anew. A cursor blink repaints the cells around the cursor instead of its row, blinking text only the rows it is on.

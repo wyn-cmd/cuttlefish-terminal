@@ -304,29 +304,36 @@ static BoxDrawing::Shape buildShape(char32_t character, int width, int height, i
     return shape;
 }
 
+const BoxDrawing::Shape& BoxDrawing::lookup(Cache& cache, char32_t character, int width, int height, int light)
+{
+    if (width != cache.width || height != cache.height || light != cache.light) {
+        cache.width = width;
+        cache.height = height;
+        cache.light = light;
+        cache.cached.fill(false);
+    }
+    const size_t slot = size_t(character - 0x2500);
+    if (cache.cached[slot])
+        return cache.shapes[slot];
+
+    cache.shapes[slot] = buildShape(character, width, height, light);
+    cache.cached[slot] = true;
+    return cache.shapes[slot];
+}
+
 const BoxDrawing::Shape& BoxDrawing::shape(char32_t character, int width, int height, int light)
 {
     width = std::max(1, width);
     height = std::max(1, height);
     light = std::max(1, light);
     // Keep the narrow-cell cache intact when a wide box-drawing cell is drawn.
-    if (m_width > 0 && width == m_width * 2 && height == m_height && light == m_light) {
-        m_wideShape = buildShape(character, width, height, light);
-        return m_wideShape;
+    if (m_narrowCache.width > 0 && width == m_narrowCache.width * 2 && height == m_narrowCache.height
+        && light == m_narrowCache.light) {
+        if (!m_wideCache)
+            m_wideCache = std::make_unique<Cache>();
+        return lookup(*m_wideCache, character, width, height, light);
     }
-    if (width != m_width || height != m_height || light != m_light) {
-        m_width = width;
-        m_height = height;
-        m_light = light;
-        m_cached.fill(false);
-    }
-    const size_t slot = size_t(character - 0x2500);
-    if (m_cached[slot])
-        return m_cache[slot];
-
-    m_cache[slot] = buildShape(character, width, height, light);
-    m_cached[slot] = true;
-    return m_cache[slot];
+    return lookup(m_narrowCache, character, width, height, light);
 }
 
 }

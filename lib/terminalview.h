@@ -39,6 +39,7 @@ public:
     void setSession(Session* session);
     Session* session() const { return m_session; }
     void setTabVisible(bool visible);
+    void setWindowActive(bool active);
 
     void setColorScheme(const std::string& name);
     void setTerminalFont(const std::string& family, double pointSize);
@@ -173,6 +174,7 @@ private:
     void noteInput();
     void reportCursorToInputMethod();
     void setWindowStalled(bool stalled);
+    void updateSessionRelaxed();
     void paintRows(cutefish::ui::Painter& painter);
     void paintPreedit(cutefish::ui::Painter& painter);
 
@@ -274,6 +276,7 @@ private:
     // nowhere, as when it is minimised or covered.
     std::chrono::steady_clock::time_point m_framePendingSince{};
     bool m_windowStalled = false;
+    bool m_windowActive = true;
     // What each cell of the render state looked like at the last update, a
     // row after another, to repaint only the cells that differ.
     std::vector<uint64_t> m_cellSignatures;

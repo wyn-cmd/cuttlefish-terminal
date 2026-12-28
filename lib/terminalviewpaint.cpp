@@ -18,7 +18,7 @@ using cutefish::base::Rect;
 namespace term {
 
 // How long after input its output, such as echo, is drawn uncapped.
-static constexpr auto kInputGrace = std::chrono::milliseconds(500);
+static constexpr auto kInputGrace = std::chrono::milliseconds(120);
 // A frame not drawn for this long means nobody sees the window.
 static constexpr auto kStallLimit = std::chrono::seconds(1);
 
@@ -32,7 +32,8 @@ void TerminalView::scheduleOutputUpdate()
     // Held output draws nothing; the end of the hold comes with output too.
     if (m_held || m_outputPacer->isWaiting(this))
         return;
-    m_outputPacer->request(this, window() && window()->isActive() ? m_activeOutputInterval : m_inactiveOutputInterval);
+    const bool active = window() && window()->isActive() && hasFocus();
+    m_outputPacer->request(this, active ? m_activeOutputInterval : m_inactiveOutputInterval);
 }
 
 // The user did something: what waits is drawn now, and what answers it too.
@@ -58,13 +59,28 @@ void TerminalView::reportCursorToInputMethod()
     }
 }
 
+void TerminalView::updateSessionRelaxed()
+{
+    if (m_session)
+        m_session->setRelaxed(m_windowStalled || !m_windowActive);
+}
+
+void TerminalView::setWindowActive(bool active)
+{
+    if (active == m_windowActive)
+        return;
+    m_windowActive = active;
+    updateSessionRelaxed();
+    if (!active && m_outputPacer->isWaiting(this))
+        m_outputPacer->delay(m_inactiveOutputInterval);
+}
+
 void TerminalView::setWindowStalled(bool stalled)
 {
     if (stalled == m_windowStalled)
         return;
     m_windowStalled = stalled;
-    if (m_session)
-        m_session->setRelaxed(stalled);
+    updateSessionRelaxed();
     if (stalled) {
         updateCursorBlinkTimer();
         updateTextBlinkTimer();
@@ -352,6 +368,8 @@ void TerminalView::paint(ui::Painter& painter)
 {
     m_framePending = false;
     setWindowStalled(false);
+    if (ui::Window* w = window())
+        setWindowActive(w->isActive());
     ensureWindowClients();
     // The window repaints its focus view when the keyboard comes or goes.
     reportFocus();
