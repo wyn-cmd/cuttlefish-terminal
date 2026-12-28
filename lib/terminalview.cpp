@@ -109,11 +109,6 @@ TerminalView::TerminalView()
         if (hasKeyboard())
             updateTextInput();
     };
-    m_outputLater.setSingleShot(true);
-    m_outputLater.onTimeout = [this] {
-        m_lastOutputUpdate = std::chrono::steady_clock::now();
-        scheduleUpdate();
-    };
     m_holdTimeout.setSingleShot(true);
     m_holdTimeout.onTimeout = [this] {
         if (Terminal* terminal = this->terminal()) {
@@ -132,6 +127,7 @@ TerminalView::TerminalView()
 TerminalView::~TerminalView()
 {
     *m_alive = false;
+    m_outputPacer->cancel(this);
     m_frameSync.reset();
     m_search.reset();
     ghostty_selection_gesture_event_free(m_tickEvent);
@@ -179,6 +175,17 @@ void TerminalView::setSession(Session* session)
     scheduleUpdate();
 }
 
+void TerminalView::setOutputPacer(std::shared_ptr<OutputPacer> pacer)
+{
+    if (!pacer || pacer == m_outputPacer)
+        return;
+    const bool waiting = m_outputPacer->isWaiting(this);
+    m_outputPacer->cancel(this);
+    m_outputPacer = std::move(pacer);
+    if (waiting)
+        scheduleOutputUpdate();
+}
+
 void TerminalView::setTabVisible(bool visible)
 {
     if (visible == m_tabVisible)
@@ -187,8 +194,8 @@ void TerminalView::setTabVisible(bool visible)
     if (m_session)
         m_session->setActive(visible);
     if (!visible) {
-        if (m_outputLater.isActive()) {
-            m_outputLater.stop();
+        if (m_outputPacer->isWaiting(this)) {
+            m_outputPacer->cancel(this);
             m_deferredUpdate = true;
         }
         m_cursorBlinkTimer.stop();

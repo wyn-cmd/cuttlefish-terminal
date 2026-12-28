@@ -33,6 +33,7 @@ target_link_libraries(terminal-emulator
 add_library(terminal-display STATIC
     boxdrawing.cpp
     cellfont.cpp
+    outputpacer.cpp
     terminalview.cpp
     terminalviewinput.cpp
     terminalviewpaint.cpp

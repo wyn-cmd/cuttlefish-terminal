@@ -13,6 +13,10 @@
 
 #include "terminalpane.h"
 
+namespace term {
+class OutputPacer;
+}
+
 // One tab: a terminal, or several that share the tab, each split in two as
 // often as there is room for. One of them is the active one, which the tab's
 // title and the window's menus are about.
@@ -91,6 +95,8 @@ private:
     std::string m_customTitle;
     std::unique_ptr<Node> m_root;
     std::vector<TerminalPane*> m_panes;
+    // The panes draw their output in the same frames.
+    std::shared_ptr<term::OutputPacer> m_outputPacer;
     TerminalPane* m_active = nullptr;
     TerminalPane* m_maximized = nullptr;
     bool m_tabVisible = true;

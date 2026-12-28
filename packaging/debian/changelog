@@ -1,3 +1,13 @@
+cuttlefish-terminal (0.8.1-1) unstable; urgency=medium
+
+  * Share output frame pacing across split panes so they redraw in the same frames.
+  * Shorten the pending output timer when a shorter frame interval is requested.
+  * Skip redundant grapheme buffer reads and row-cells styling lookups during paint and diff.
+  * Use memcmp for palette diffs and color.argb() when sorting glyph runs.
+  * Avoid per-frame heap allocations during preedit rendering and redundant link hover repaints.
+
+ -- wyn-cmd <wyn-cmd@users.noreply.github.com>  Mon, 28 Dec 2026 12:45:00 +0800
+
 cuttlefish-terminal (0.8.0-1) unstable; urgency=medium
 
   * Add split panes with resizing, maximization, and keyboard focus navigation.

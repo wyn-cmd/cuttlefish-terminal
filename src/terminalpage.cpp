@@ -91,6 +91,7 @@ private:
 TerminalPage::TerminalPage(TerminalWindow* window, const std::string& path, const std::vector<std::string>& command)
     : m_window(window)
     , m_root(std::make_unique<Node>())
+    , m_outputPacer(std::make_shared<term::OutputPacer>())
 {
     setName("tab:page");
     m_active = m_root->pane = addPane(path, command);
@@ -109,6 +110,7 @@ bool TerminalPage::hasPane(const TerminalPane* pane) const
 TerminalPane* TerminalPage::addPane(const std::string& path, const std::vector<std::string>& command)
 {
     TerminalPane* pane = addChild<TerminalPane>(m_window, path, command);
+    pane->terminal()->setOutputPacer(m_outputPacer);
     pane->terminal()->setTabVisible(m_tabVisible);
     m_panes.push_back(pane);
     std::vector<cutefish::base::Subscription> connections;

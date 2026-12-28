@@ -19,6 +19,7 @@
 
 #include "boxdrawing.h"
 #include "cellfont.h"
+#include "outputpacer.h"
 #include "terminal.h"
 
 namespace term {
@@ -51,6 +52,9 @@ public:
         m_activeOutputInterval = active;
         m_inactiveOutputInterval = inactive;
     }
+    // Shared by the views drawn in one window; a view has its own unless set.
+    void setOutputPacer(std::shared_ptr<OutputPacer> pacer);
+    const std::shared_ptr<OutputPacer>& outputPacer() const { return m_outputPacer; }
     bool isTextBlinking() const { return m_textBlinkTimer.isActive(); }
     // 0 block, 1 underline, 2 I-beam.
     void setCursorShape(int shape);
@@ -131,6 +135,8 @@ protected:
     void textInput(const cutefish::ui::TextInputEvent& event) override;
 
 private:
+    friend class OutputPacer;
+
     // Scroller::Target: the scrollback in logical pixels.
     cutefish::ui::Scroller::Axis horizontalAxis() const override;
     cutefish::ui::Scroller::Axis verticalAxis() const override;
@@ -193,6 +199,8 @@ private:
         int line;
         int column;
         int length;
+
+        bool operator==(const LinkSegment&) const = default;
     };
 
     void scrollLines(int lines);
@@ -259,9 +267,8 @@ private:
     // frame costs a pass of the compositor too.
     std::chrono::milliseconds m_activeOutputInterval{50};
     std::chrono::milliseconds m_inactiveOutputInterval{200};
-    cutefish::base::Timer m_outputLater;
+    std::shared_ptr<OutputPacer> m_outputPacer = std::make_shared<OutputPacer>();
     cutefish::base::Timer m_textInputLater;
-    std::chrono::steady_clock::time_point m_lastOutputUpdate{};
     std::chrono::steady_clock::time_point m_lastInput{};
     // A frame asked for and long not drawn: the compositor shows the window
     // nowhere, as when it is minimised or covered.

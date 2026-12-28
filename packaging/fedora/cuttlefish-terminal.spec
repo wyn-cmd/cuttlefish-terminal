@@ -1,4 +1,4 @@
-%{!?pkg_version:%global pkg_version 0.8.0}
+%{!?pkg_version:%global pkg_version 0.8.1}
 
 Name:           cuttlefish-terminal
 Version:        %{pkg_version}
@@ -42,6 +42,13 @@ CPU usage, and GPU work while staying responsive for typing and scrolling.
 %{_datadir}/locale/*/LC_MESSAGES/cuttlefish-terminal.mo
 
 %changelog
+* Mon Dec 28 2026 wyn-cmd <wyn-cmd@users.noreply.github.com> - 0.8.1-1
+- Share output frame pacing across split panes so they redraw in the same frames.
+- Shorten the pending output timer when a shorter frame interval is requested.
+- Skip redundant grapheme buffer reads and row-cells styling lookups during paint and diff.
+- Use memcmp for palette diffs and color.argb() when sorting glyph runs.
+- Avoid per-frame heap allocations during preedit rendering and redundant link hover repaints.
+
 * Mon Dec 28 2026 wyn-cmd <wyn-cmd@users.noreply.github.com> - 0.8.0-1
 - Add split panes with resizing, maximization, and keyboard focus navigation.
 - Cap output frame rate and repaint only cells whose appearance changed.
