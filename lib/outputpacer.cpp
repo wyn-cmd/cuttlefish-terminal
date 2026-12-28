@@ -44,6 +44,18 @@ void OutputPacer::cancel(const TerminalView* view)
         m_later.stop();
 }
 
+void OutputPacer::delay(std::chrono::milliseconds interval)
+{
+    if (m_waiting.empty())
+        return;
+    const auto now = std::chrono::steady_clock::now();
+    const auto target = m_lastFrame + interval;
+    if (target > m_nextFrame && target > now) {
+        m_nextFrame = target;
+        m_later.start(target - now);
+    }
+}
+
 void OutputPacer::release()
 {
     m_later.stop();

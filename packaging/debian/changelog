@@ -1,3 +1,15 @@
+cuttlefish-terminal (0.8.2-1) unstable; urgency=medium
+
+  * Shorten the post-input output pacing grace window from 500 ms to 120 ms.
+  * Relax session title and foreground polling when the window is inactive.
+  * Stop session title and foreground polling on inactive split panes.
+  * Pace unfocused split panes at the inactive frame interval and delay waiting timers on focus loss.
+  * Pause blinking text on unfocused split panes and stop pending input method timers on hide or focus loss.
+  * Repaint only the active pane border edges when switching focus between split panes.
+  * Cache wide box-drawing shapes instead of rebuilding them on every draw.
+
+ -- wyn-cmd <wyn-cmd@users.noreply.github.com>  Mon, 28 Dec 2026 18:10:00 +0800
+
 cuttlefish-terminal (0.8.1-1) unstable; urgency=medium
 
   * Share output frame pacing across split panes so they redraw in the same frames.

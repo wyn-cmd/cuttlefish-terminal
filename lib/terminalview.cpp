@@ -92,7 +92,7 @@ TerminalView::TerminalView()
     m_cursorBlinkTimer.onTimeout = [this] { blinkCursor(); };
     m_textBlinkTimer.setInterval(kTextBlinkInterval);
     m_textBlinkTimer.onTimeout = [this] {
-        if (!m_tabVisible || m_windowStalled || !window() || !window()->isActive() || !hasBlinkingText()) {
+        if (!m_tabVisible || m_windowStalled || !window() || !window()->isActive() || !hasFocus() || !hasBlinkingText()) {
             m_textBlinkTimer.stop();
             m_textHidden = false;
             return;
@@ -171,6 +171,7 @@ void TerminalView::setSession(Session* session)
     };
     setColorScheme(m_colorScheme);
     applyCursorStyle();
+    updateSessionRelaxed();
     updateGeometry();
     scheduleUpdate();
 }
@@ -202,6 +203,7 @@ void TerminalView::setTabVisible(bool visible)
         m_cursorHidden = false;
         m_textBlinkTimer.stop();
         m_textHidden = false;
+        m_textInputLater.stop();
         if (m_frameSync)
             m_frameSync->cancel();
         m_framePending = false;
@@ -611,7 +613,8 @@ bool TerminalView::hasBlinkingText() const
 
 void TerminalView::updateTextBlinkTimer()
 {
-    const bool active = hasBlinkingText() && m_tabVisible && !m_windowStalled && window() && window()->isActive();
+    const bool active = hasBlinkingText() && m_tabVisible && !m_windowStalled && window() && window()->isActive()
+            && hasFocus();
     if (active) {
         if (!m_textBlinkTimer.isActive())
             m_textBlinkTimer.start();
@@ -658,6 +661,7 @@ void TerminalView::focusIn(ui::FocusReason)
         onFocused();
     reportFocus();
     restartCursorBlink(false);
+    updateTextBlinkTimer();
     if (m_lastCursor.second >= 0)
         damage(cellRect(m_lastCursor.first, m_lastCursor.second));
 }
@@ -667,6 +671,10 @@ void TerminalView::focusOut()
     reportFocus();
     m_cursorBlinkTimer.stop();
     m_cursorHidden = false;
+    m_textInputLater.stop();
+    updateTextBlinkTimer();
+    if (m_outputPacer->isWaiting(this))
+        m_outputPacer->delay(m_inactiveOutputInterval);
     if (m_lastCursor.second >= 0)
         damage(cellRect(m_lastCursor.first, m_lastCursor.second));
 }

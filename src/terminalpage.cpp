@@ -176,12 +176,20 @@ void TerminalPage::setTabVisible(bool visible)
     updateVisibility();
 }
 
+void TerminalPage::setWindowActive(bool active)
+{
+    for (TerminalPane* pane : m_panes)
+        pane->terminal()->setWindowActive(active);
+}
+
 void TerminalPage::updateVisibility()
 {
     for (TerminalPane* pane : m_panes) {
         const bool shown = !m_maximized || pane == m_maximized;
         pane->setVisible(shown);
         pane->terminal()->setTabVisible(m_tabVisible && shown);
+        // Only the active pane's title is displayed in the header and tab bar.
+        pane->session().setActive(m_tabVisible && shown && pane == m_active);
     }
 }
 
@@ -300,12 +308,31 @@ bool TerminalPage::focusTowards(int dx, int dy)
     return best;
 }
 
+void TerminalPage::damagePaneBorder(const TerminalPane* pane)
+{
+    if (!pane || m_panes.size() < 2)
+        return;
+    const RectF r = pane->geometry();
+    if (r.width <= 0 || r.height <= 0)
+        return;
+    requestPaint({r.x, r.y, r.width, 1});
+    requestPaint({r.x, r.y + r.height - 1, r.width, 1});
+    requestPaint({r.x, r.y + 1, 1, std::max(0.0, r.height - 2)});
+    requestPaint({r.x + r.width - 1, r.y + 1, 1, std::max(0.0, r.height - 2)});
+}
+
 void TerminalPage::activate(TerminalPane* pane)
 {
     if (pane == m_active)
         return;
+    TerminalPane* previous = m_active;
     m_active = pane;
-    requestPaint();
+    if (previous)
+        previous->session().setActive(false);
+    const bool shown = !m_maximized || pane == m_maximized;
+    pane->session().setActive(m_tabVisible && shown);
+    damagePaneBorder(previous);
+    damagePaneBorder(pane);
     titleChanged();
 }
 

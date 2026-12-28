@@ -369,7 +369,12 @@ TerminalWindow::TerminalWindow(Windows& windows, TerminalSettings& settings, Opt
     };
 
     m_window->onCloseRequested = [this] { close(); };
-    m_window->onActiveChanged = [this] { updateTitle(); };
+    m_window->onActiveChanged = [this] {
+        const bool active = m_window->isActive();
+        for (TerminalPage* page : m_pages)
+            page->setWindowActive(active);
+        updateTitle();
+    };
     m_window->onStatesChanged = [this] { updateBackground(); };
 
     m_connections.push_back(m_settings.changed.connect([this] { applySettings(); }));
