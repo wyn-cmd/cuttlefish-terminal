@@ -45,6 +45,12 @@ public:
     bool isCursorBlinking() const { return m_cursorBlinkTimer.isActive(); }
     // How long without typing or output until the cursor stays solid.
     void setCursorIdleLimit(std::chrono::milliseconds limit) { m_cursorIdleLimit = limit; }
+    // The shortest time between frames of output, in the active window and in others.
+    void setOutputIntervals(std::chrono::milliseconds active, std::chrono::milliseconds inactive)
+    {
+        m_activeOutputInterval = active;
+        m_inactiveOutputInterval = inactive;
+    }
     bool isTextBlinking() const { return m_textBlinkTimer.isActive(); }
     // 0 block, 1 underline, 2 I-beam.
     void setCursorShape(int shape);
@@ -100,6 +106,7 @@ public:
     // click under a program that takes the mouse, asks for the menu; a
     // Control+click on a link asks to open it.
     std::function<bool(const cutefish::ui::KeyEvent&)> onShortcut;
+    std::function<void()> onFocused;
     std::function<void(double x, double y)> onContextMenu;
     std::function<void(const std::string& url)> onLinkActivated;
 
@@ -141,6 +148,7 @@ private:
     std::pair<int, int> cellAt(cutefish::ui::PointF point) const;
     cutefish::ui::RectF rowRect(int line, int count = 1) const;
     cutefish::ui::RectF cellRect(int column, int line) const;
+    cutefish::ui::RectF cellsRect(int firstColumn, int lastColumn, int line, int count) const;
     cutefish::ui::RectF gridClipRect() const;
     void damage(const cutefish::ui::RectF& rect);
     // At the window's scale, or another a frame is drawn at.
@@ -149,8 +157,16 @@ private:
     void requestFrameSync();
 
     // terminalviewpaint.cpp
+    // Output waits for its turn under the frame rate cap; anything the user
+    // does is drawn at once.
+    void scheduleOutputUpdate();
     void scheduleUpdate();
     void updateRenderState();
+    bool damageChangedColors();
+    bool damageChangedCells(bool everyRow);
+    void noteInput();
+    void reportCursorToInputMethod();
+    void setWindowStalled(bool stalled);
     void paintRows(cutefish::ui::Painter& painter);
     void paintPreedit(cutefish::ui::Painter& painter);
 
@@ -237,6 +253,27 @@ private:
     bool m_framePending = false;
     bool m_held = false;
     cutefish::base::Timer m_holdTimeout;
+    // Output is drawn at most this often in the window the user works in, and
+    // in one that is only looked at. Some interactive programs redraw
+    // spinners and counters far more often than anyone reads them, and each
+    // frame costs a pass of the compositor too.
+    std::chrono::milliseconds m_activeOutputInterval{50};
+    std::chrono::milliseconds m_inactiveOutputInterval{200};
+    cutefish::base::Timer m_outputLater;
+    cutefish::base::Timer m_textInputLater;
+    std::chrono::steady_clock::time_point m_lastOutputUpdate{};
+    std::chrono::steady_clock::time_point m_lastInput{};
+    // A frame asked for and long not drawn: the compositor shows the window
+    // nowhere, as when it is minimised or covered.
+    std::chrono::steady_clock::time_point m_framePendingSince{};
+    bool m_windowStalled = false;
+    // What each cell of the render state looked like at the last update, a
+    // row after another, to repaint only the cells that differ.
+    std::vector<uint64_t> m_cellSignatures;
+    std::vector<uint8_t> m_rowSigned;
+    // Whether the row below the viewport had anything to draw.
+    bool m_rowBelowShown = false;
+    GhosttyRenderStateColors m_lastColors{};
     std::unique_ptr<FrameSync> m_frameSync;
     std::pair<int, int> m_lastCursor{-1, -1};
 

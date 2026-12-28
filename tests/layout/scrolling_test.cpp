@@ -116,6 +116,8 @@ protected:
         m_page = m_window->currentPage();
         ASSERT_NE(m_page, nullptr);
         m_view = m_page->terminal();
+        // Each frame shows the output before it.
+        m_view->setOutputIntervals({}, {});
         window().setScale(GetParam());
         window().grab();
         base::EventLoop::current()->dispatch();
@@ -322,7 +324,7 @@ TEST_P(ScrollingTest, OutputKeepsATouchpadScrollGoing)
 TEST_P(ScrollingTest, ScrollBarDragToTheTopRedrawsEveryLine)
 {
     ui::ScrollBar* bar = nullptr;
-    for (const auto& child : m_page->children()) {
+    for (const auto& child : m_page->activePane()->children()) {
         if (auto* found = dynamic_cast<ui::ScrollBar*>(child.get()))
             bar = found;
     }

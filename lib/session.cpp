@@ -21,6 +21,10 @@ namespace strings = cutefish::base::strings;
 
 namespace term {
 
+static constexpr auto kTitleInterval = std::chrono::milliseconds(150);
+static constexpr auto kForegroundInterval = std::chrono::milliseconds(250);
+static constexpr auto kRelaxedInterval = std::chrono::milliseconds(2000);
+
 static std::string processDirectory()
 {
     std::error_code error;
@@ -71,14 +75,18 @@ Session::Session()
     // The shell may hand the terminal to a program just after the program
     // set its title, so whose title it is gets looked at a moment later.
     m_titleLater.setSingleShot(true);
-    m_titleLater.setInterval(std::chrono::milliseconds(150));
+    m_titleLater.setInterval(kTitleInterval);
     m_titleLater.onTimeout = [this] {
         if (!m_active) {
             m_titleDeferred = true;
             return;
         }
-        m_programTitle = m_terminal.title();
-        m_programTitleGroup = foregroundProcessGroup();
+        std::string title = m_terminal.title();
+        const int group = foregroundProcessGroup();
+        if (title == m_programTitle && group == m_programTitleGroup && group == m_titledGroup)
+            return;
+        m_programTitle = std::move(title);
+        m_programTitleGroup = group;
         notifyTitle();
     };
     m_terminal.onTitleChanged = [this] {
@@ -101,7 +109,7 @@ Session::Session()
     // Nothing announces a program starting or ending, so the foreground is
     // looked at after output or input, at most every 250 ms.
     m_foregroundCheck.setSingleShot(true);
-    m_foregroundCheck.setInterval(std::chrono::milliseconds(250));
+    m_foregroundCheck.setInterval(kForegroundInterval);
     m_foregroundCheck.onTimeout = [this] {
         if (foregroundProcessGroup() != m_titledGroup)
             notifyTitle();
@@ -294,15 +302,37 @@ void Session::setActive(bool active)
     }
     if (m_titleDeferred) {
         m_titleDeferred = false;
-        m_programTitle = m_terminal.title();
-        m_programTitleGroup = foregroundProcessGroup();
-        notifyTitle();
+        std::string title = m_terminal.title();
+        const int group = foregroundProcessGroup();
+        if (title != m_programTitle || group != m_programTitleGroup || group != m_titledGroup) {
+            m_programTitle = std::move(title);
+            m_programTitleGroup = group;
+            notifyTitle();
+        }
     }
     if (m_foregroundDeferred) {
         m_foregroundDeferred = false;
         if (foregroundProcessGroup() != m_titledGroup)
             notifyTitle();
     }
+}
+
+// While nobody sees the window its title still follows the program, for the
+// dock and window switchers, but is looked at far less often.
+void Session::setRelaxed(bool relaxed)
+{
+    if (relaxed == m_relaxed)
+        return;
+    m_relaxed = relaxed;
+    m_titleLater.setInterval(relaxed ? kRelaxedInterval : kTitleInterval);
+    m_foregroundCheck.setInterval(relaxed ? kRelaxedInterval : kForegroundInterval);
+    if (relaxed)
+        return;
+    // A long wait under way becomes a short one.
+    if (m_titleLater.isActive())
+        m_titleLater.start();
+    if (m_foregroundCheck.isActive())
+        m_foregroundCheck.start();
 }
 
 void Session::checkForegroundLater()

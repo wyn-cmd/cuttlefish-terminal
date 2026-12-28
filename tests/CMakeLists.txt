@@ -21,6 +21,7 @@ set(TERMINAL_WINDOW_SOURCES
     ../src/processhelper.cpp
     ../src/settingsdialog.cpp
     ../src/terminalpage.cpp
+    ../src/terminalpane.cpp
     ../src/terminalsettings.cpp
     ../src/terminalwindow.cpp
     ../src/terminalwindowdialogs.cpp

@@ -8,6 +8,8 @@
 #include <cmath>
 #include <cstdio>
 #include <functional>
+#include <iterator>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -297,6 +299,317 @@ TEST_F(WindowTest, CursorCellRepaintMatchesFullFrame)
             differing += presented.pixel(x, y) != whole.pixel(x, y);
     }
     EXPECT_EQ(differing, 0);
+}
+
+// Output in quick succession waits for the frame rate cap; what answers the
+// user does not.
+TEST_F(WindowTest, OutputIsCappedUntilTheUserTypes)
+{
+    Windows windows(m_settings);
+    TerminalWindow::Options options = shell();
+    options.command = {"/bin/sleep", "30"};
+    TerminalWindow* window = windows.create(std::move(options));
+    TerminalPage* page = window->currentPage();
+    term::TerminalView* terminal = page->terminal();
+    ui::Window& surface = window->window();
+    surface.grab();
+    base::EventLoop::current()->dispatch();
+    terminal->setOutputIntervals(std::chrono::milliseconds(300), std::chrono::milliseconds(300));
+    const auto show = [&](const char* text) {
+        page->session().terminal().write(text);
+        page->session().outputReceived();
+        base::EventLoop::current()->dispatch();
+        return terminal->drawnText(0);
+    };
+    EXPECT_EQ(show("a"), U"a");
+    EXPECT_EQ(show("b"), U"a");
+    EXPECT_EQ(show("c"), U"a");
+    EXPECT_TRUE(waitFor([&] { return terminal->drawnText(0) == U"abc"; }));
+
+    EXPECT_EQ(show("d"), U"abc");
+    ui::TestInput::setKeyboardFocus(surface, true);
+    // Alone it sends nothing the pty would echo.
+    ui::TestInput::typeKey(surface, XKB_KEY_Shift_L);
+    base::EventLoop::current()->dispatch();
+    EXPECT_EQ(terminal->drawnText(0), U"abcd");
+    EXPECT_EQ(show("e"), U"abcde");
+    EXPECT_EQ(show("f"), U"abcdef");
+}
+
+// The input method answers every report of the cursor's place, mostly with
+// nothing, which is not the user typing.
+TEST_F(WindowTest, EmptyInputMethodEventsKeepTheCap)
+{
+    Windows windows(m_settings);
+    TerminalWindow::Options options = shell();
+    options.command = {"/bin/sleep", "30"};
+    TerminalWindow* window = windows.create(std::move(options));
+    TerminalPage* page = window->currentPage();
+    term::TerminalView* terminal = page->terminal();
+    ui::Window& surface = window->window();
+    ui::TestInput::setKeyboardFocus(surface, true);
+    surface.grab();
+    base::EventLoop::current()->dispatch();
+    terminal->setOutputIntervals(std::chrono::seconds(60), std::chrono::seconds(60));
+    const auto show = [&](const char* text) {
+        page->session().terminal().write(text);
+        page->session().outputReceived();
+        base::EventLoop::current()->dispatch();
+        return terminal->drawnText(0);
+    };
+    // The keyboard's arrival counts as input for a while.
+    int count = 0;
+    ASSERT_TRUE(waitFor([&] {
+        const std::u32string before = terminal->drawnText(0);
+        return show(("\r" + std::to_string(++count)).c_str()) == before;
+    }));
+    const std::u32string waiting = terminal->drawnText(0);
+    ui::TestInput::inputMethod(surface, {});
+    EXPECT_EQ(show("\rwaits"), waiting);
+
+    ui::TextInputEvent preedit;
+    preedit.preedit = "x";
+    ui::TestInput::inputMethod(surface, preedit);
+    base::EventLoop::current()->dispatch();
+    EXPECT_NE(terminal->drawnText(0), waiting);
+    // The end of a composition is an empty event too, and is heard.
+    const ui::Image composing = surface.grab();
+    ui::TestInput::inputMethod(surface, {});
+    const ui::Image ended = surface.grab();
+    int differing = 0;
+    for (int y = 0; y < ended.height(); ++y) {
+        for (int x = 0; x < ended.width(); ++x)
+            differing += composing.pixel(x, y) != ended.pixel(x, y);
+    }
+    EXPECT_GT(differing, 0);
+}
+
+// A tab splits into halves, which the divider between them resizes, and what
+// is left of a split takes its room when a terminal closes.
+TEST_F(WindowTest, PanesSplitResizeAndClose)
+{
+    Windows windows(m_settings);
+    TerminalWindow* window = windows.create(shell());
+    ui::Window& surface = window->window();
+    ui::TestInput::configure(surface, 1000, 700, {});
+    ui::TestInput::setKeyboardFocus(surface, true);
+    uint64_t now = 1'000'000'000;
+    const auto settle = [&] {
+        base::EventLoop::current()->dispatch();
+        ui::TestInput::presentFrame(surface, now += 16'666'667);
+    };
+    settle();
+    TerminalPage* page = window->currentPage();
+    TerminalPane* left = page->activePane();
+    const uint32_t ctrlShift = ui::ControlModifier | ui::ShiftModifier;
+
+    ui::TestInput::typeKey(surface, 'e', ctrlShift);
+    settle();
+    ASSERT_EQ(page->panes().size(), 2u);
+    TerminalPane* right = page->activePane();
+    ASSERT_NE(right, left);
+    EXPECT_TRUE(right->terminal()->hasFocus());
+    EXPECT_NEAR(left->geometry().width, right->geometry().width, 1);
+    EXPECT_EQ(left->geometry().height, right->geometry().height);
+
+    ui::TestInput::typeKey(surface, 'o', ctrlShift);
+    settle();
+    ASSERT_EQ(page->panes().size(), 3u);
+    TerminalPane* below = page->activePane();
+    EXPECT_NEAR(right->geometry().height, below->geometry().height, 1);
+    EXPECT_EQ(right->geometry().x, below->geometry().x);
+    if (const char* path = std::getenv("SPLIT_IMAGE"))
+        surface.grab(now).savePng(path);
+
+    // Alt with the arrows, and a click, choose the active one.
+    ui::TestInput::typeKey(surface, XKB_KEY_Up, ui::AltModifier);
+    EXPECT_EQ(page->activePane(), right);
+    ui::TestInput::typeKey(surface, XKB_KEY_Left, ui::AltModifier);
+    EXPECT_EQ(page->activePane(), left);
+    ui::TestInput::click(surface, below->mapToWindow({60, 60}));
+    EXPECT_EQ(page->activePane(), below);
+
+    // Off the line, where a pane made later would be in the way.
+    const double middle = right->geometry().x;
+    const ui::PointF grip = page->mapToWindow({middle + 2, 300});
+    ui::TestInput::movePointer(surface, grip);
+    ui::TestInput::press(surface, grip);
+    ui::TestInput::movePointer(surface, {grip.x + 100, grip.y});
+    settle();
+    EXPECT_NEAR(right->geometry().x, middle + 100, 1);
+    EXPECT_EQ(right->geometry().x, below->geometry().x);
+    ui::TestInput::movePointer(surface, {grip.x + 5, grip.y});
+    ui::TestInput::release(surface, {grip.x + 5, grip.y});
+    settle();
+    EXPECT_NEAR(right->geometry().x, middle, 1);
+
+    // One takes the whole tab and gives it back.
+    const ui::RectF before = below->geometry();
+    ui::TestInput::typeKey(surface, 'x', ctrlShift);
+    settle();
+    EXPECT_TRUE(page->isMaximized());
+    EXPECT_NEAR(below->geometry().width, page->geometry().width, 1);
+    EXPECT_NEAR(below->geometry().height, page->geometry().height, 1);
+    EXPECT_FALSE(left->isVisible());
+    EXPECT_FALSE(right->isVisible());
+    EXPECT_TRUE(below->terminal()->hasFocus());
+    if (const char* path = std::getenv("MAXIMIZED_IMAGE"))
+        surface.grab(now).savePng(path);
+    ui::TestInput::typeKey(surface, 'x', ctrlShift);
+    settle();
+    EXPECT_FALSE(page->isMaximized());
+    EXPECT_TRUE(left->isVisible());
+    EXPECT_EQ(below->geometry().width, before.width);
+    EXPECT_EQ(below->geometry().y, before.y);
+    // A split made while maximised brings the others back; so does closing it.
+    ui::TestInput::typeKey(surface, 'x', ctrlShift);
+    settle();
+    ui::TestInput::typeKey(surface, 'e', ctrlShift);
+    settle();
+    EXPECT_FALSE(page->isMaximized());
+    ASSERT_EQ(page->panes().size(), 4u);
+    TerminalPane* extra = page->activePane();
+    EXPECT_LT(extra->geometry().width, before.width);
+    ui::TestInput::typeKey(surface, 'x', ctrlShift);
+    settle();
+    EXPECT_TRUE(page->isMaximized());
+    extra->session().sendText("exit\r");
+    EXPECT_TRUE(waitFor([&] { return page->panes().size() == 3; }));
+    settle();
+    EXPECT_FALSE(page->isMaximized());
+    EXPECT_TRUE(left->isVisible());
+    ui::TestInput::click(surface, below->mapToWindow({60, 60}));
+    EXPECT_EQ(page->activePane(), below);
+
+    // The shell's end closes only its own.
+    left->session().sendText("exit\r");
+    EXPECT_TRUE(waitFor([&] { return page->panes().size() == 2; }));
+    settle();
+    EXPECT_EQ(right->geometry().x, 0);
+    EXPECT_NEAR(right->geometry().width, page->geometry().width, 1);
+    ui::TestInput::typeKey(surface, 'w', ctrlShift);
+    // A shell still starting up counts as a program running, and is asked about.
+    if (!below->session().needsConfirmClose()) {
+        EXPECT_TRUE(waitFor([&] { return page->panes().size() == 1; }));
+        settle();
+        EXPECT_EQ(page->activePane(), right);
+        EXPECT_NEAR(right->geometry().height, page->geometry().height, 1);
+        EXPECT_EQ(window->tabCount(), 1);
+    }
+}
+
+// A tab hidden while its output waits shows it when it comes back.
+TEST_F(WindowTest, OutputWaitingInAHiddenTabShowsLater)
+{
+    Windows windows(m_settings);
+    TerminalWindow::Options options = shell();
+    options.command = {"/bin/sleep", "30"};
+    TerminalWindow* window = windows.create(std::move(options));
+    TerminalPage* page = window->currentPage();
+    window->window().grab();
+    base::EventLoop::current()->dispatch();
+    page->terminal()->setOutputIntervals(std::chrono::seconds(60), std::chrono::seconds(60));
+    for (const char* text : {"a", "b"}) {
+        page->session().terminal().write(text);
+        page->session().outputReceived();
+        base::EventLoop::current()->dispatch();
+    }
+    ASSERT_EQ(page->terminal()->drawnText(0), U"a");
+    window->openTab(m_directory.path(), {"/bin/sleep", "30"});
+    window->selectTab(0);
+    base::EventLoop::current()->dispatch();
+    EXPECT_EQ(page->terminal()->drawnText(0), U"ab");
+}
+
+// A window whose frames are not drawn, as one minimised, stops its blinking
+// until a frame is drawn again.
+TEST_F(WindowTest, WindowThatDrawsNoFramesRests)
+{
+    Windows windows(m_settings);
+    TerminalWindow::Options options = shell();
+    options.command = {"/bin/sleep", "30"};
+    TerminalWindow* window = windows.create(std::move(options));
+    TerminalPage* page = window->currentPage();
+    term::TerminalView* terminal = page->terminal();
+    ui::Window& surface = window->window();
+    ui::TestInput::setKeyboardFocus(surface, true);
+    uint64_t now = 1'000'000'000;
+    for (int frame = 0; frame < 3; ++frame) {
+        base::EventLoop::current()->dispatch();
+        ui::TestInput::presentFrame(surface, now += 16'666'667);
+    }
+    ASSERT_TRUE(terminal->isCursorBlinking());
+    EXPECT_TRUE(waitFor([&] {
+        page->session().terminal().write("x");
+        page->session().outputReceived();
+        return !terminal->isCursorBlinking();
+    }));
+    for (int frame = 0; frame < 2; ++frame) {
+        ui::TestInput::presentFrame(surface, now += 16'666'667);
+        base::EventLoop::current()->dispatch();
+    }
+    EXPECT_TRUE(terminal->isCursorBlinking());
+}
+
+// Only cells that changed are drawn again: whatever a program does, the
+// frame on screen equals one painted whole.
+TEST_F(WindowTest, ChangedCellsRepaintMatchesFullFrame)
+{
+    m_settings.setBlinkingCursor(false);
+    for (const double scale : {1.0, 1.75}) {
+        Windows windows(m_settings);
+        TerminalWindow::Options options = shell();
+        options.command = {"/bin/sleep", "30"};
+        TerminalWindow* window = windows.create(std::move(options));
+        TerminalPage* page = window->currentPage();
+        term::TerminalView* terminal = page->terminal();
+        ui::Window& surface = window->window();
+        surface.setScale(scale);
+        terminal->setOutputIntervals({}, {});
+        ui::TestInput::setKeyboardFocus(surface, true);
+        static const char* const pieces[] = {
+            "plain", "\033[1mbold", "\033[3mitalic fj", "\033[4munder", "\033[7minverse", "\033[2mfaint", "\033[0m",
+            "\033[38;2;200;90;40mrgb", "\033[31m", "\033[42mgreen", "\033[K", "\033[2K", "\033[J", "\033[2J", "\033[L",
+            "\033[M", "\033[3P", "\033[2@", "\r\n", "你好", "e\xcc\x81", "😀", "─█▒",
+            "\033[S", "\033[T", "\033[?25l", "\033[?25h", "\033]11;#203040\a", "\033]111\a", "\033]4;1;#00ff00\a",
+            "\033]104\a", "\033]12;#ff00ff\a", "\033[?5h", "\033[?5l", "\033[?1049h", "\033[?1049l", "\n\n\n", "\033[1 q",
+            "\033[4 q", "\033[6 q",
+        };
+        std::minstd_rand random(7);
+        uint64_t now = 1'000'000'000;
+        for (int step = 0; step < 600; ++step) {
+            std::string output;
+            for (int piece = 0; piece < 4; ++piece) {
+                output += "\033[" + std::to_string(1 + random() % 24) + ";" + std::to_string(1 + random() % 80) + "H";
+                output += pieces[random() % std::size(pieces)];
+            }
+            page->session().terminal().write(output);
+            page->session().outputReceived();
+            if (step % 23 == 0)
+                terminal->selectAll();
+            else if (step % 23 == 5)
+                terminal->clearSelection();
+            else if (step % 41 == 7)
+                terminal->setScrollbarValue(terminal->scrollbarMaximum() / 2);
+            else if (step % 41 == 12)
+                terminal->setScrollbarValue(terminal->scrollbarMaximum());
+            base::EventLoop::current()->dispatch();
+            ui::TestInput::presentFrame(surface, now += 16'666'667);
+            base::EventLoop::current()->dispatch();
+            const ui::Image presented = ui::TestInput::presentFrame(surface, now += 16'666'667);
+            const ui::Image whole = surface.grab(now);
+            int differing = 0;
+            ui::PointF at;
+            for (int y = 0; y < whole.height(); ++y) {
+                for (int x = 0; x < whole.width(); ++x) {
+                    if (presented.pixel(x, y) != whole.pixel(x, y) && differing++ == 0)
+                        at = {double(x), double(y)};
+                }
+            }
+            ASSERT_EQ(differing, 0) << "step " << step << ", scale " << scale << ", first at " << at.x << "," << at.y
+                                    << ", after " << testing::PrintToString(output);
+        }
+    }
 }
 
 // After a while without typing or output the cursor stays solid and its timer

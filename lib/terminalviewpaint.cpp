@@ -16,9 +16,70 @@ using cutefish::base::Rect;
 
 namespace term {
 
+// How long after input its output, such as echo, is drawn uncapped.
+static constexpr auto kInputGrace = std::chrono::milliseconds(500);
+// A frame not drawn for this long means nobody sees the window.
+static constexpr auto kStallLimit = std::chrono::seconds(1);
+
+void TerminalView::scheduleOutputUpdate()
+{
+    const auto now = std::chrono::steady_clock::now();
+    if (!m_tabVisible || now - m_lastInput < kInputGrace) {
+        scheduleUpdate();
+        return;
+    }
+    // Held output draws nothing; the end of the hold comes with output too.
+    if (m_held || m_outputLater.isActive())
+        return;
+    const auto interval = window() && window()->isActive() ? m_activeOutputInterval : m_inactiveOutputInterval;
+    const auto since = std::chrono::duration_cast<std::chrono::milliseconds>(now - m_lastOutputUpdate);
+    // The first output after a quiet spell does not wait.
+    if (since >= interval) {
+        m_lastOutputUpdate = now;
+        scheduleUpdate();
+    } else
+        m_outputLater.start(interval - since);
+}
+
+// The user did something: what waits is drawn now, and what answers it too.
+void TerminalView::noteInput()
+{
+    m_lastInput = std::chrono::steady_clock::now();
+    if (m_outputLater.isActive()) {
+        m_outputLater.stop();
+        scheduleUpdate();
+    }
+}
+
+// Where the input method shows its candidates. Output that keeps the cursor
+// moving would have a message to it and back for every frame, so without
+// typing it hears once the cursor rests.
+void TerminalView::reportCursorToInputMethod()
+{
+    if (!m_preedit.empty() || std::chrono::steady_clock::now() - m_lastInput < kInputGrace) {
+        m_textInputLater.stop();
+        updateTextInput();
+    } else {
+        m_textInputLater.start();
+    }
+}
+
+void TerminalView::setWindowStalled(bool stalled)
+{
+    if (stalled == m_windowStalled)
+        return;
+    m_windowStalled = stalled;
+    if (m_session)
+        m_session->setRelaxed(stalled);
+    if (stalled) {
+        updateCursorBlinkTimer();
+        updateTextBlinkTimer();
+    }
+}
+
 void TerminalView::scheduleUpdate()
 {
-    if (!m_tabVisible || (window() && window()->isHidden())) {
+    if (!m_tabVisible) {
         m_deferredUpdate = true;
         return;
     }
@@ -27,6 +88,8 @@ void TerminalView::scheduleUpdate()
     if (m_framePending && window() && window()->frameStatistics().rendered > 0) {
         m_deferredUpdate = true;
         requestFrameSync();
+        if (std::chrono::steady_clock::now() - m_framePendingSince >= kStallLimit)
+            setWindowStalled(true);
         return;
     }
     if (m_updatePending)
@@ -45,6 +108,7 @@ void TerminalView::updateRenderState()
 {
     m_updatePending = false;
     m_deferredUpdate = false;
+    m_outputLater.stop();
     Terminal* terminal = this->terminal();
     if (!terminal)
         return;
@@ -66,23 +130,9 @@ void TerminalView::updateRenderState()
     if (dirty != GHOSTTY_RENDER_STATE_DIRTY_FALSE)
         noteActivity();
 
-    bool painted = false;
-    if (dirty == GHOSTTY_RENDER_STATE_DIRTY_FULL) {
-        requestPaint();
+    bool painted = damageChangedColors();
+    if (dirty != GHOSTTY_RENDER_STATE_DIRTY_FALSE && damageChangedCells(dirty == GHOSTTY_RENDER_STATE_DIRTY_FULL))
         painted = true;
-    } else if (dirty == GHOSTTY_RENDER_STATE_DIRTY_PARTIAL) {
-        ghostty_render_state_get(m_state, GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR, &m_rows);
-        while (ghostty_render_state_row_iterator_next(m_rows)) {
-            bool rowDirty = false;
-            int32_t line = 0;
-            ghostty_render_state_row_get(m_rows, GHOSTTY_RENDER_STATE_ROW_DATA_DIRTY, &rowDirty);
-            if (!rowDirty)
-                continue;
-            ghostty_render_state_row_get(m_rows, GHOSTTY_RENDER_STATE_ROW_DATA_VIEWPORT_Y, &line);
-            damage(rowRect(line));
-            painted = true;
-        }
-    }
 
     GhosttyRenderStateCursor cursor = GHOSTTY_INIT_SIZED(GhosttyRenderStateCursor);
     ghostty_render_state_get(m_state, GHOSTTY_RENDER_STATE_DATA_CURSOR, &cursor);
@@ -93,22 +143,20 @@ void TerminalView::updateRenderState()
     const bool cursorChanged = position != m_lastCursor || cursorVisible != m_cursorVisible
             || cursor.visual_style != m_lastCursorStyle;
     if (cursorChanged) {
-        if (dirty != GHOSTTY_RENDER_STATE_DIRTY_FULL) {
-            if (m_lastCursor.second >= 0) {
-                damage(cellRect(m_lastCursor.first, m_lastCursor.second));
-                painted = true;
-            }
-            if (position.second >= 0) {
-                damage(cellRect(position.first, position.second));
-                painted = true;
-            }
+        if (m_lastCursor.second >= 0) {
+            damage(cellRect(m_lastCursor.first, m_lastCursor.second));
+            painted = true;
+        }
+        if (position.second >= 0) {
+            damage(cellRect(position.first, position.second));
+            painted = true;
         }
         const bool moved = position != m_lastCursor;
         m_lastCursor = position;
         m_cursorVisible = cursorVisible;
         m_lastCursorStyle = cursor.visual_style;
         if (moved && hasKeyboard())
-            updateTextInput();
+            reportCursorToInputMethod();
         restartCursorBlink(false);
     }
 
@@ -120,8 +168,168 @@ void TerminalView::updateRenderState()
     }
 
     ghostty_render_state_clean(m_state);
-    if (painted && window() && window()->frameStatistics().rendered > 0)
+    if (painted && !m_framePending && window() && window()->frameStatistics().rendered > 0) {
         m_framePending = true;
+        m_framePendingSince = std::chrono::steady_clock::now();
+    }
+}
+
+// Cells refer to the default colours and the palette, so with another one any
+// may look different, though the library need not mark a row for it.
+bool TerminalView::damageChangedColors()
+{
+    GhosttyRenderStateColors colors = GHOSTTY_INIT_SIZED(GhosttyRenderStateColors);
+    ghostty_render_state_get(m_state, GHOSTTY_RENDER_STATE_DATA_COLORS, &colors);
+    const auto same = [](GhosttyColorRgb a, GhosttyColorRgb b) { return a.r == b.r && a.g == b.g && a.b == b.b; };
+    if (same(colors.foreground, m_lastColors.foreground) && same(colors.background, m_lastColors.background)
+        && colors.cursor_has_value == m_lastColors.cursor_has_value && same(colors.cursor, m_lastColors.cursor)
+        && std::equal(std::begin(colors.palette), std::end(colors.palette), std::begin(m_lastColors.palette), same))
+        return false;
+    m_lastColors = colors;
+    requestPaint();
+    return true;
+}
+
+// Asks for the cells that look different from the last update to be drawn.
+// The library marks a row as soon as it is written to, and every row when the
+// screen is cleared or scrolls, but programs that redraw a block of the screen
+// mostly write what was already there.
+bool TerminalView::damageChangedCells(bool everyRow)
+{
+    const size_t columns = size_t(m_columns);
+    const size_t rows = size_t(m_lines) + 1;
+    if (m_cellSignatures.size() != rows * columns || m_rowSigned.size() != rows) {
+        m_cellSignatures.assign(rows * columns, 0);
+        m_rowSigned.assign(rows, 0);
+    }
+    bool damaged = false;
+    // Neighbouring rows are asked for as one rectangle.
+    int runFirstLine = 0;
+    int runLines = 0;
+    int runFirst = 0;
+    int runLast = 0;
+    const auto flush = [&] {
+        if (runLines > 0)
+            damage(cellsRect(runFirst, runLast, runFirstLine, runLines));
+        runLines = 0;
+    };
+    const auto mix = [](uint64_t hash, uint64_t value) {
+        hash = (hash ^ value) * 0x9e3779b97f4a7c15u;
+        return hash ^ (hash >> 32);
+    };
+
+    // The row below the viewport is there only while there is history below.
+    // It is the last one, and comes and goes with every row marked.
+    bool lastRowSeen = false;
+    ghostty_render_state_get(m_state, GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR, &m_rows);
+    while (ghostty_render_state_row_iterator_next(m_rows)) {
+        bool rowDirty = everyRow;
+        if (!everyRow)
+            ghostty_render_state_row_get(m_rows, GHOSTTY_RENDER_STATE_ROW_DATA_DIRTY, &rowDirty);
+        if (!rowDirty)
+            continue;
+        int32_t line = 0;
+        ghostty_render_state_row_get(m_rows, GHOSTTY_RENDER_STATE_ROW_DATA_VIEWPORT_Y, &line);
+        if (line < 0 || size_t(line) >= rows) {
+            damage(rowRect(line));
+            damaged = true;
+            continue;
+        }
+
+        lastRowSeen = lastRowSeen || size_t(line) == rows - 1;
+
+        GhosttyRow rawRow = 0;
+        bool rowStyled = true;
+        bool rowHasGrapheme = true;
+        if (ghostty_render_state_row_get(m_rows, GHOSTTY_RENDER_STATE_ROW_DATA_RAW, &rawRow) == GHOSTTY_SUCCESS) {
+            ghostty_row_get(rawRow, GHOSTTY_ROW_DATA_STYLED, &rowStyled);
+            ghostty_row_get(rawRow, GHOSTTY_ROW_DATA_GRAPHEME, &rowHasGrapheme);
+        }
+        GhosttyRenderStateRowSelection selection = GHOSTTY_INIT_SIZED(GhosttyRenderStateRowSelection);
+        const bool hasSelection = ghostty_render_state_row_get(m_rows, GHOSTTY_RENDER_STATE_ROW_DATA_SELECTION,
+                                                                &selection) == GHOSTTY_SUCCESS;
+        ghostty_render_state_row_get(m_rows, GHOSTTY_RENDER_STATE_ROW_DATA_CELLS, &m_cells);
+
+        uint64_t* signatures = m_cellSignatures.data() + size_t(line) * columns;
+        int first = -1;
+        int last = -1;
+        for (int column = 0; column < m_columns; ++column) {
+            uint64_t signature = 0;
+            if (ghostty_render_state_row_cells_next(m_cells)) {
+                GhosttyCell raw = 0;
+                ghostty_render_state_row_cells_get(m_cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_RAW, &raw);
+                signature = mix(1, uint64_t(raw));
+                bool styled = false;
+                if (rowStyled)
+                    ghostty_render_state_row_cells_get(m_cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_HAS_STYLING, &styled);
+                if (styled) {
+                    // The cell names its style by a number that can come to mean another.
+                    GhosttyStyle style{};
+                    ghostty_render_state_row_cells_get(m_cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_STYLE, &style);
+                    const auto mixColor = [&](const GhosttyStyleColor& color) {
+                        uint64_t value = uint64_t(color.tag) << 32;
+                        if (color.tag == GHOSTTY_STYLE_COLOR_RGB)
+                            value |= uint64_t(color.value.rgb.r) << 16 | uint64_t(color.value.rgb.g) << 8
+                                    | color.value.rgb.b;
+                        else if (color.tag != GHOSTTY_STYLE_COLOR_NONE)
+                            value |= color.value.palette;
+                        signature = mix(signature, value);
+                    };
+                    signature = mix(signature, style.flags);
+                    mixColor(style.fg_color);
+                    mixColor(style.bg_color);
+                    mixColor(style.underline_color);
+                }
+                if (rowHasGrapheme) {
+                    uint32_t codepoints[16];
+                    GhosttyCodepointBuffer graphemes{codepoints, 16, 0};
+                    ghostty_render_state_row_cells_get(m_cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_BUF,
+                                                       &graphemes);
+                    for (size_t i = 0; i < std::min<size_t>(graphemes.len, 16); ++i)
+                        signature = mix(signature, codepoints[i]);
+                }
+                if (hasSelection && column >= selection.start_x && column <= selection.end_x)
+                    signature = mix(signature, 2);
+            }
+            if (signatures[column] != signature) {
+                signatures[column] = signature;
+                if (first < 0)
+                    first = column;
+                last = column;
+            }
+        }
+        // A row not seen before is drawn whole, and so is one with blinking
+        // text, as only a whole row tells whether it still has any.
+        if (!m_rowSigned[size_t(line)]
+            || (first >= 0 && size_t(line) < m_blinkingRows.size() && m_blinkingRows[size_t(line)])) {
+            m_rowSigned[size_t(line)] = 1;
+            first = 0;
+            last = m_columns - 1;
+        }
+        if (first < 0)
+            continue;
+        damaged = true;
+        if (runLines > 0 && runFirstLine + runLines == line) {
+            runFirst = std::min(runFirst, first);
+            runLast = std::max(runLast, last);
+            ++runLines;
+        } else {
+            flush();
+            runFirstLine = line;
+            runLines = 1;
+            runFirst = first;
+            runLast = last;
+        }
+    }
+    flush();
+    if (everyRow && !lastRowSeen && m_rowBelowShown) {
+        m_rowSigned[rows - 1] = 0;
+        damage(rowRect(int(rows - 1)));
+        damaged = true;
+    }
+    if (everyRow || lastRowSeen)
+        m_rowBelowShown = lastRowSeen;
+    return damaged;
 }
 
 static void fillDevice(ui::Painter& painter, const Rect& rect, ui::Color color)
@@ -144,11 +352,12 @@ static ui::Color styleColor(const GhosttyStyleColor& color, const GhosttyRenderS
 void TerminalView::paint(ui::Painter& painter)
 {
     m_framePending = false;
+    setWindowStalled(false);
     ensureWindowClients();
     // The window repaints its focus view when the keyboard comes or goes.
     reportFocus();
     updateCursorBlinkTimer();
-    if (m_deferredUpdate && (!window() || !window()->isHidden()))
+    if (m_deferredUpdate)
         requestFrameSync();
     if (painter.scale() != m_font.scale())
         updateGeometry(painter.scale());
@@ -508,18 +717,20 @@ void TerminalView::paintRows(ui::Painter& painter)
                 const PaintGlyph& cur = m_paintGlyphs[i];
                 if (prev.style != cur.style || prev.color != cur.color) {
                     if (++switches >= 2) {
-                        std::stable_sort(m_paintGlyphs.begin() + std::ptrdiff_t(rowGlyphStart), m_paintGlyphs.end(),
-                                         [](const PaintGlyph& a, const PaintGlyph& b) {
-                                             if (a.style != b.style)
-                                                 return a.style < b.style;
-                                             const uint32_t ka = (uint32_t(a.color.a) << 24)
-                                                     | (uint32_t(a.color.r) << 16) | (uint32_t(a.color.g) << 8)
-                                                     | uint32_t(a.color.b);
-                                             const uint32_t kb = (uint32_t(b.color.a) << 24)
-                                                     | (uint32_t(b.color.r) << 16) | (uint32_t(b.color.g) << 8)
-                                                     | uint32_t(b.color.b);
-                                             return ka < kb;
-                                         });
+                        std::sort(m_paintGlyphs.begin() + std::ptrdiff_t(rowGlyphStart), m_paintGlyphs.end(),
+                                  [](const PaintGlyph& a, const PaintGlyph& b) {
+                                      if (a.style != b.style)
+                                          return a.style < b.style;
+                                      const uint32_t ka = (uint32_t(a.color.a) << 24)
+                                              | (uint32_t(a.color.r) << 16) | (uint32_t(a.color.g) << 8)
+                                              | uint32_t(a.color.b);
+                                      const uint32_t kb = (uint32_t(b.color.a) << 24)
+                                              | (uint32_t(b.color.r) << 16) | (uint32_t(b.color.g) << 8)
+                                              | uint32_t(b.color.b);
+                                      if (ka != kb)
+                                          return ka < kb;
+                                      return a.x < b.x;
+                                  });
                         break;
                     }
                 }

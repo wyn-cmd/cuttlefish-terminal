@@ -59,7 +59,8 @@ void TerminalSettings::save(const std::string& key)
     else if (key == "lastUpdateCheck")
         m_settings->setValue(key, m_lastUpdateCheck);
     m_settings->sync();
-    changed();
+    if (key != "lastUpdateCheck")
+        changed();
 }
 
 void TerminalSettings::setFontPointSize(int size)

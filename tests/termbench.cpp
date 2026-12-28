@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: MIT
 
 // Throughput of the terminal: program output fed in pty-sized chunks, as
-// the pty delivers it, with no display; or "pty FILE": the file through a
-// real pty and session, the render state taken after every read as the view
-// takes it.
+// the pty delivers it, with no display; pass "--size MB" (1 to 128, default
+// 32, e.g. 64 for 2x or 128 for 4x) to scale the workload size; or
+// "pty FILE": the file through a real pty and session, the render state taken
+// after every read as the view takes it.
 #include <chrono>
 #include <clocale>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <random>
 #include <string>
@@ -136,14 +138,36 @@ static int throughPty(const std::string& file)
 int main(int argc, char** argv)
 {
     std::setlocale(LC_ALL, "");
-    std::vector<std::string> kinds(argv + 1, argv + argc);
+    static constexpr size_t kDefaultMegabytes = 32;
+    static constexpr size_t kMaxMegabytes = kDefaultMegabytes * 4;
+    size_t sizeMegabytes = kDefaultMegabytes;
+
+    std::vector<std::string> kinds;
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "--size" || arg == "-s" || arg.starts_with("--size=")) {
+            const std::string value = arg.starts_with("--size=") ? arg.substr(7)
+                    : (i + 1 < argc ? argv[++i] : "");
+            char* end = nullptr;
+            const unsigned long long parsed = std::strtoull(value.c_str(), &end, 10);
+            if (value.empty() || !end || *end != '\0' || parsed == 0 || parsed > kMaxMegabytes) {
+                std::fprintf(stderr, "Invalid --size value '%s' (expected 1..%zu MB).\n", value.c_str(), kMaxMegabytes);
+                return 1;
+            }
+            sizeMegabytes = size_t(parsed);
+            continue;
+        }
+        kinds.push_back(arg);
+    }
+
     if (kinds.size() == 2 && kinds.front() == "pty")
         return throughPty(kinds.back());
     if (kinds.empty())
         kinds = {"plain", "color", "utf8", "long", "short", "redraw"};
 
+    const size_t workloadBytes = sizeMegabytes * 1024 * 1024;
     for (const std::string& kind : kinds) {
-        const std::string data = workload(kind, 32 * 1024 * 1024);
+        const std::string data = workload(kind, workloadBytes);
         term::Terminal terminal(175, 52);
         terminal.setScrollbackLines(10000);
 
