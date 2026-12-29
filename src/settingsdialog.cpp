@@ -126,7 +126,7 @@ public:
         requestLayout();
     }
 
-    SizeF sizeHint() const override { return {40, m_label->sizeHint().height}; }
+    SizeF sizeHint() const override { return {48, m_label->sizeHint().height}; }
 
 protected:
     void layout() override
@@ -297,8 +297,8 @@ public:
         fontSize = sizeRow->addControl<Slider>();
         sizeRow->setControlWidth(fontSize, 160);
         fontSize->setRange(5, 30);
-        fontSize->setStepSize(1);
-        fontSize->onMoved = [&settings](double value) { settings.setFontPointSize(int(std::lround(value))); };
+        fontSize->setStepSize(0.5);
+        fontSize->onMoved = [&settings](double value) { settings.setFontPointSize(std::round(value * 2.0) / 2.0); };
         fontSizeValue = addValueLabel(sizeRow);
 
         blinking = appearance->addRow(tr("Blinking Cursor"), true)->addControl<Switch>();
@@ -367,7 +367,7 @@ public:
 
         fontSize->setValue(settings.fontPointSize());
         // TRANSLATORS: a font size in points.
-        fontSizeValue->setText(format(tr("{size} pt"), {{"size", std::to_string(settings.fontPointSize())}}));
+        fontSizeValue->setText(format(tr("{size} pt"), {{"size", TerminalSettings::formatFontPointSize(settings.fontPointSize())}}));
         blinking->setChecked(settings.blinkingCursor());
         opacity->setValue(settings.opacity());
         // TRANSLATORS: a percentage, such as "80%".

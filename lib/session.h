@@ -103,9 +103,10 @@ private:
     };
 
     void exited(bool signaled);
-    const Foreground& foreground();
+    const Foreground& foreground(int knownGroup = -1);
     void checkForegroundLater();
-    void notifyTitle();
+    void refreshProgramTitle();
+    void notifyTitle(int knownGroup = -1);
 
     Terminal m_terminal;
     Pty m_pty;

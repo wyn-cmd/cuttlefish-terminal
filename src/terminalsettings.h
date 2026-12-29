@@ -22,8 +22,9 @@ public:
     ~TerminalSettings();
 
     static std::string defaultPath();
+    static std::string formatFontPointSize(double size);
 
-    int fontPointSize() const { return m_fontPointSize; }
+    double fontPointSize() const { return m_fontPointSize; }
     const std::string& fontName() const { return m_fontName; }
     bool blinkingCursor() const { return m_blinkingCursor; }
     // 0 block, 1 underline, 2 I-beam.
@@ -40,7 +41,7 @@ public:
     bool checkUpdates() const { return m_checkUpdates; }
     int64_t lastUpdateCheck() const { return m_lastUpdateCheck; }
 
-    void setFontPointSize(int size);
+    void setFontPointSize(double size);
     void setFontName(const std::string& name);
     void setBlinkingCursor(bool blinking);
     void setCursorShape(int shape);
@@ -60,7 +61,7 @@ private:
     void save(const std::string& key);
 
     std::unique_ptr<cutefish::base::Settings> m_settings;
-    int m_fontPointSize = 10;
+    double m_fontPointSize = 10;
     std::string m_fontName = "Noto Mono";
     bool m_blinkingCursor = true;
     int m_cursorShape = 0;

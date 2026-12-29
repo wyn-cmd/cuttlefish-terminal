@@ -3,13 +3,15 @@
 
 #include "terminalsettings.h"
 
+#include <cmath>
+
 #include "base/paths.h"
 #include "base/settings.h"
 
 TerminalSettings::TerminalSettings(const std::string& path)
     : m_settings(std::make_unique<cutefish::base::Settings>(path))
 {
-    m_fontPointSize = int(m_settings->intValue("fontPointSize", m_fontPointSize));
+    m_fontPointSize = m_settings->doubleValue("fontPointSize", m_fontPointSize);
     m_fontName = m_settings->stringValue("fontName", m_fontName);
     m_blinkingCursor = m_settings->boolValue("blinkingCursor", m_blinkingCursor);
     m_cursorShape = int(m_settings->intValue("cursorShape", m_cursorShape));
@@ -30,6 +32,14 @@ TerminalSettings::~TerminalSettings() = default;
 std::string TerminalSettings::defaultPath()
 {
     return cutefish::base::paths::cutefishConfig("cuttlefish-terminal");
+}
+
+std::string TerminalSettings::formatFontPointSize(double size)
+{
+    const long long halves = std::llround(size * 2.0);
+    if (halves % 2 == 0)
+        return std::to_string(halves / 2);
+    return std::to_string(halves / 2) + ".5";
 }
 
 void TerminalSettings::save(const std::string& key)
@@ -63,7 +73,7 @@ void TerminalSettings::save(const std::string& key)
         changed();
 }
 
-void TerminalSettings::setFontPointSize(int size)
+void TerminalSettings::setFontPointSize(double size)
 {
     if (size == m_fontPointSize)
         return;

@@ -45,7 +45,7 @@ public:
         std::string startDirectory;
         std::vector<std::string> command;
         cutefish::ui::SizeF size;
-        int fontZoom = 0;
+        double fontZoom = 0;
         bool restoresSize = true;
     };
 
@@ -65,7 +65,7 @@ public:
     cutefish::ui::Color schemeColor(int index, cutefish::ui::Color fallback) const;
 
     // Zoom is for this window only; the size in Settings stays the default.
-    int fontPointSize() const;
+    double fontPointSize() const;
     void zoom(int step);
 
     int tabCount() const { return int(m_pages.size()); }
@@ -115,6 +115,7 @@ private:
     // Every window of this process, each asking first about running programs.
     void quitApplication();
     void updateBackground();
+    void applyWindowTitle(const std::string& title);
     void updateTitle();
     void updatePageTitle(TerminalPage* page);
     void confirmClose(const std::vector<TerminalPage*>& pages, std::function<void()> action);
@@ -144,7 +145,7 @@ private:
 
     std::vector<TerminalPage*> m_pages;
     int m_currentIndex = -1;
-    int m_fontZoom = 0;
+    double m_fontZoom = 0;
 
     std::string m_colorScheme;
     cutefish::ui::Color m_terminalBackground;

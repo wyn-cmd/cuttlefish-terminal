@@ -1,3 +1,15 @@
+cuttlefish-terminal (0.8.3-1) unstable; urgency=medium
+
+  * Allow half-point font size steps in settings, zoom overlay, and window zoom.
+  * Skip rebuilding color scheme state when only font size or opacity changes.
+  * Avoid header relayouts on window focus changes when the title text is unchanged.
+  * Stop cursor and text blink timers immediately when a window loses activation.
+  * Skip drawing link underlines outside the current paint clip rectangles.
+  * Reuse the foreground process group lookup when updating session titles.
+  * Clean up duplicate title update and blinking row damage helpers.
+
+ -- wyn-cmd <wyn-cmd@users.noreply.github.com>  Tue, 29 Dec 2026 11:12:00 +0800
+
 cuttlefish-terminal (0.8.2-1) unstable; urgency=medium
 
   * Shorten the post-input output pacing grace window from 500 ms to 120 ms.

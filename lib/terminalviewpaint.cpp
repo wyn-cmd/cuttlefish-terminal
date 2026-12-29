@@ -73,6 +73,10 @@ void TerminalView::setWindowActive(bool active)
     updateSessionRelaxed();
     if (!active && m_outputPacer->isWaiting(this))
         m_outputPacer->delay(m_inactiveOutputInterval);
+    if (!active) {
+        updateCursorBlinkTimer();
+        updateTextBlinkTimer();
+    }
 }
 
 void TerminalView::setWindowStalled(bool stalled)
@@ -777,9 +781,15 @@ void TerminalView::paintRows(ui::Painter& painter)
         fillDevice(painter, rect, color);
 
     for (const LinkSegment& segment : m_linkSegments) {
+        const int x = left + segment.column * cell.width;
         const int y = top + segment.line * cell.height + cell.baseline + cell.underline;
-        fillDevice(painter, Rect(left + segment.column * cell.width, y, segment.length * cell.width, cell.lineWidth),
-                   m_linkColor);
+        const int width = segment.length * cell.width;
+        const int height = cell.lineWidth;
+        const bool visible = std::any_of(m_deviceClips.begin(), m_deviceClips.end(), [&](const DeviceClip& clip) {
+            return x < clip.right && x + width > clip.left && y < clip.bottom && y + height > clip.top;
+        });
+        if (visible)
+            fillDevice(painter, Rect(x, y, width, height), m_linkColor);
     }
 
     updateTextBlinkTimer();
