@@ -98,10 +98,7 @@ TerminalView::TerminalView()
             return;
         }
         m_textHidden = !m_textHidden;
-        for (size_t line = 0; line < m_blinkingRows.size(); ++line) {
-            if (m_blinkingRows[line])
-                damage(rowRect(int(line)));
-        }
+        damageBlinkingRows();
     };
     m_textInputLater.setSingleShot(true);
     m_textInputLater.setInterval(std::chrono::milliseconds(200));
@@ -611,6 +608,14 @@ bool TerminalView::hasBlinkingText() const
     return std::any_of(m_blinkingRows.begin(), m_blinkingRows.end(), [](uint8_t row) { return row != 0; });
 }
 
+void TerminalView::damageBlinkingRows()
+{
+    for (size_t line = 0; line < m_blinkingRows.size(); ++line) {
+        if (m_blinkingRows[line])
+            damage(rowRect(int(line)));
+    }
+}
+
 void TerminalView::updateTextBlinkTimer()
 {
     const bool active = hasBlinkingText() && m_tabVisible && !m_windowStalled && window() && window()->isActive()
@@ -623,10 +628,7 @@ void TerminalView::updateTextBlinkTimer()
             m_textBlinkTimer.stop();
         if (m_textHidden) {
             m_textHidden = false;
-            for (size_t line = 0; line < m_blinkingRows.size(); ++line) {
-                if (m_blinkingRows[line])
-                    damage(rowRect(int(line)));
-            }
+            damageBlinkingRows();
         }
     }
 }

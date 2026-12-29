@@ -233,9 +233,9 @@ public:
     bool acceptsPointer() const override { return false; }
 
     // Shows the size briefly while zooming.
-    void showZoom(int pointSize)
+    void showZoom(double pointSize)
     {
-        m_zoomLabel->setText(format(tr("{size} pt"), {{"size", std::to_string(pointSize)}}));
+        m_zoomLabel->setText(format(tr("{size} pt"), {{"size", TerminalSettings::formatFontPointSize(pointSize)}}));
         if (m_zoomFade)
             m_zoomFade->stop();
         m_zoomOpacity = 1;
@@ -426,39 +426,43 @@ Color TerminalWindow::schemeColor(int index, Color fallback) const
     return m_schemeColors[size_t(index)];
 }
 
-int TerminalWindow::fontPointSize() const
+double TerminalWindow::fontPointSize() const
 {
-    return std::clamp(m_settings.fontPointSize() + m_fontZoom, 5, 40);
+    return std::clamp(m_settings.fontPointSize() + m_fontZoom, 5.0, 40.0);
 }
 
 void TerminalWindow::zoom(int step)
 {
-    const int size = step == 0 ? m_settings.fontPointSize() : fontPointSize() + step;
-    m_fontZoom = std::clamp(size, 5, 40) - m_settings.fontPointSize();
+    const double size = step == 0 ? m_settings.fontPointSize() : fontPointSize() + step;
+    m_fontZoom = std::clamp(size, 5.0, 40.0) - m_settings.fontPointSize();
     applySettings();
     m_overlay->showZoom(fontPointSize());
 }
 
 void TerminalWindow::applySettings()
 {
-    m_colorScheme = m_settings.colorScheme();
-    const term::ColorScheme& scheme = term::colorScheme(m_colorScheme);
-    m_terminalBackground = Color::rgb(scheme.background);
-    m_chromeForeground = Color::rgb(scheme.foreground);
-    m_schemeColors.clear();
-    for (const uint32_t color : scheme.colors)
-        m_schemeColors.push_back(Color::rgb(color));
-    // Dark when 0.2126 r + 0.7152 g + 0.0722 b < 0.5, channels from 0 to 1.
-    m_chromeDark = (0.2126 * m_terminalBackground.r + 0.7152 * m_terminalBackground.g
-                    + 0.0722 * m_terminalBackground.b) / 255.0 < 0.5;
+    const std::string& nextScheme = m_settings.colorScheme();
+    const bool schemeChanged = m_schemeColors.empty() || nextScheme != m_colorScheme;
+    if (schemeChanged) {
+        m_colorScheme = nextScheme;
+        const term::ColorScheme& scheme = term::colorScheme(m_colorScheme);
+        m_terminalBackground = Color::rgb(scheme.background);
+        m_chromeForeground = Color::rgb(scheme.foreground);
+        m_schemeColors.clear();
+        for (const uint32_t color : scheme.colors)
+            m_schemeColors.push_back(Color::rgb(color));
+        // Dark when 0.2126 r + 0.7152 g + 0.0722 b < 0.5, channels from 0 to 1.
+        m_chromeDark = (0.2126 * m_terminalBackground.r + 0.7152 * m_terminalBackground.g
+                        + 0.0722 * m_terminalBackground.b) / 255.0 < 0.5;
 
-    m_window->setHeaderDarkMode(m_chromeDark);
+        m_window->setHeaderDarkMode(m_chromeDark);
+        m_headerContent->title->setColor(m_window->isActive() ? m_chromeForeground : m_chromeForeground.withAlpha(0.5));
+        m_content->tabBar->setDarkMode(m_chromeDark);
+        m_content->tabBar->setTextColor(m_chromeForeground);
+    }
     updateBackground();
 
     m_headerContent->title->setFontFamily(m_settings.fontName());
-    m_headerContent->title->setColor(m_window->isActive() ? m_chromeForeground : m_chromeForeground.withAlpha(0.5));
-    m_content->tabBar->setDarkMode(m_chromeDark);
-    m_content->tabBar->setTextColor(m_chromeForeground);
     for (TerminalPage* page : m_pages)
         page->applySettings();
     updateTitle();
@@ -522,22 +526,27 @@ void TerminalWindow::updateBackground()
     m_backgroundApplied = true;
 }
 
-void TerminalWindow::updateTitle()
+void TerminalWindow::applyWindowTitle(const std::string& title)
 {
-    TerminalPage* page = currentPage();
-    const std::string title = page ? page->title() : std::string();
     const bool active = m_window->isActive();
     const bool titleChanged = title != m_lastWindowTitle;
     if (titleChanged) {
         m_lastWindowTitle = title;
         m_window->setTitle(title);
         m_headerContent->title->setText(title);
+        m_headerContent->requestLayout();
     }
     if (titleChanged || active != m_lastTitleActive) {
         m_lastTitleActive = active;
         m_headerContent->title->setColor(active ? m_chromeForeground : m_chromeForeground.withAlpha(0.5));
-        m_headerContent->requestLayout();
     }
+}
+
+void TerminalWindow::updateTitle()
+{
+    TerminalPage* page = currentPage();
+    const std::string title = page ? page->title() : std::string();
+    applyWindowTitle(title);
 
     // A tab being dragged out or in keeps the bar up even with one tab, so
     // it can be dragged back.
@@ -598,20 +607,8 @@ void TerminalWindow::updatePageTitle(TerminalPage* page)
     WindowTabBar* tabBar = m_content->tabBar;
     if (m_content->tabsShown && index < tabBar->count() && tabBar->tabTitle(index) != title)
         tabBar->setTabTitle(index, title);
-    if (index == m_currentIndex) {
-        const bool active = m_window->isActive();
-        const bool changed = title != m_lastWindowTitle;
-        if (changed) {
-            m_lastWindowTitle = title;
-            m_window->setTitle(title);
-            m_headerContent->title->setText(title);
-        }
-        if (changed || active != m_lastTitleActive) {
-            m_lastTitleActive = active;
-            m_headerContent->title->setColor(active ? m_chromeForeground : m_chromeForeground.withAlpha(0.5));
-            m_headerContent->requestLayout();
-        }
-    }
+    if (index == m_currentIndex)
+        applyWindowTitle(title);
 }
 
 void TerminalWindow::showPage(int index)

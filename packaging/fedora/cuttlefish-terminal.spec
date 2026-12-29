@@ -1,4 +1,4 @@
-%{!?pkg_version:%global pkg_version 0.8.2}
+%{!?pkg_version:%global pkg_version 0.8.3}
 
 Name:           cuttlefish-terminal
 Version:        %{pkg_version}
@@ -42,6 +42,15 @@ CPU usage, and GPU work while staying responsive for typing and scrolling.
 %{_datadir}/locale/*/LC_MESSAGES/cuttlefish-terminal.mo
 
 %changelog
+* Tue Dec 29 2026 wyn-cmd <wyn-cmd@users.noreply.github.com> - 0.8.3-1
+- Allow half-point font size steps in settings, zoom overlay, and window zoom.
+- Skip rebuilding color scheme state when only font size or opacity changes.
+- Avoid header relayouts on window focus changes when the title text is unchanged.
+- Stop cursor and text blink timers immediately when a window loses activation.
+- Skip drawing link underlines outside the current paint clip rectangles.
+- Reuse the foreground process group lookup when updating session titles.
+- Clean up duplicate title update and blinking row damage helpers.
+
 * Mon Dec 28 2026 wyn-cmd <wyn-cmd@users.noreply.github.com> - 0.8.2-1
 - Shorten the post-input output pacing grace window from 500 ms to 120 ms.
 - Relax session title and foreground polling when the window is inactive.

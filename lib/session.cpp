@@ -81,13 +81,7 @@ Session::Session()
             m_titleDeferred = true;
             return;
         }
-        std::string title = m_terminal.title();
-        const int group = foregroundProcessGroup();
-        if (title == m_programTitle && group == m_programTitleGroup && group == m_titledGroup)
-            return;
-        m_programTitle = std::move(title);
-        m_programTitleGroup = group;
-        notifyTitle();
+        refreshProgramTitle();
     };
     m_terminal.onTitleChanged = [this] {
         if (!m_active) {
@@ -111,8 +105,9 @@ Session::Session()
     m_foregroundCheck.setSingleShot(true);
     m_foregroundCheck.setInterval(kForegroundInterval);
     m_foregroundCheck.onTimeout = [this] {
-        if (foregroundProcessGroup() != m_titledGroup)
-            notifyTitle();
+        const int group = foregroundProcessGroup();
+        if (group != m_titledGroup)
+            notifyTitle(group);
     };
     m_finishLater.setSingleShot(true);
     m_finishLater.onTimeout = [this] { finished(); };
@@ -209,9 +204,9 @@ void Session::exited(bool signaled)
     finished();
 }
 
-const Session::Foreground& Session::foreground()
+const Session::Foreground& Session::foreground(int knownGroup)
 {
-    const int group = foregroundProcessGroup();
+    const int group = knownGroup >= 0 ? knownGroup : foregroundProcessGroup();
     m_foreground = Foreground{group};
     if (group <= 0)
         return m_foreground;
@@ -264,7 +259,7 @@ std::string Session::title()
     if (front > 0 && front != processId()) {
         if (front == m_programTitleGroup && !m_programTitle.empty())
             return m_programTitle;
-        const Foreground& info = foreground();
+        const Foreground& info = foreground(front);
         if (info.valid && !info.name.empty())
             return info.name;
         if (info.valid && info.hasDirectory)
@@ -302,18 +297,13 @@ void Session::setActive(bool active)
     }
     if (m_titleDeferred) {
         m_titleDeferred = false;
-        std::string title = m_terminal.title();
-        const int group = foregroundProcessGroup();
-        if (title != m_programTitle || group != m_programTitleGroup || group != m_titledGroup) {
-            m_programTitle = std::move(title);
-            m_programTitleGroup = group;
-            notifyTitle();
-        }
+        refreshProgramTitle();
     }
     if (m_foregroundDeferred) {
         m_foregroundDeferred = false;
-        if (foregroundProcessGroup() != m_titledGroup)
-            notifyTitle();
+        const int group = foregroundProcessGroup();
+        if (group != m_titledGroup)
+            notifyTitle(group);
     }
 }
 
@@ -345,9 +335,20 @@ void Session::checkForegroundLater()
         m_foregroundCheck.start();
 }
 
-void Session::notifyTitle()
+void Session::refreshProgramTitle()
 {
-    m_titledGroup = foregroundProcessGroup();
+    std::string title = m_terminal.title();
+    const int group = foregroundProcessGroup();
+    if (title == m_programTitle && group == m_programTitleGroup && group == m_titledGroup)
+        return;
+    m_programTitle = std::move(title);
+    m_programTitleGroup = group;
+    notifyTitle(group);
+}
+
+void Session::notifyTitle(int knownGroup)
+{
+    m_titledGroup = knownGroup >= 0 ? knownGroup : foregroundProcessGroup();
     titleChanged();
 }
 

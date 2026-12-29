@@ -216,6 +216,7 @@ private:
     void restartCursorBlink(bool paintNow = true);
     void blinkCursor();
     bool hasBlinkingText() const;
+    void damageBlinkingRows();
     void updateTextBlinkTimer();
     void damageLinkSegments(const std::vector<LinkSegment>& segments);
     void selectionChanged();
